@@ -4,7 +4,7 @@ A standalone Next.js application for The Humor Project. Build sequential prompt 
 
 ## Features
 
-- Google or email/password sign-in through Supabase Auth.
+- Google sign-in through Supabase Auth.
 - Server authorization checks `profiles.is_superadmin === true` on every protected request. Database row policies and private storage enforce the same rule.
 - Chain and step create, edit, and delete; drag handles and move buttons for reordering. Save commits the chain and all its steps in one transaction.
 - Revision checks prevent silently overwriting another editor's changes.
