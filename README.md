@@ -27,8 +27,8 @@ Open http://localhost:4400. Configure the environment values below. There is no 
 
 | Variable | Purpose |
 | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project API URL |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser-safe publishable key; never use a service-role key |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project API URL; `SUPABASE_URL` is also accepted |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser-safe publishable key; `SUPABASE_PUBLISHABLE_KEY` is also accepted; never use a service-role key |
 | `GEMINI_API_KEY` | Server-only Gemini API key |
 | `GEMINI_MODEL` | Default text model, e.g. `gemini-3.6-flash` |
 | `APP_URL` | Optional canonical app origin, e.g. `https://your-app.vercel.app`; omit to use the current request origin |
@@ -50,7 +50,17 @@ Add a preview deployment's exact callback URL if you intend to sign in there. En
 
 ## Deploy to Vercel
 
-Import `HpFinalProject/Prompt_Chain`, select Next.js, and use the repository root. Add the environment values above for Production and any Preview environments you use. Deploy the `main` branch. Add the resulting production callback URL to Supabase's redirect allowlist.
+Import `tk-0311/Prompt_Chain` and use the repository root (`.`). The committed `vercel.json` selects Next.js, installs from the lockfile with `npm ci`, and builds with `npm run build`.
+
+To connect the existing Supabase project:
+
+1. Open [Vercel → prompt-chain → Settings → Environment Variables](https://vercel.com/columbia-under/prompt-chain/settings/environment-variables).
+2. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` using the matching values in local `.env.local`. Select **Production** and any **Preview** environments you use. The equivalent server-only names `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are also accepted, with server-only values taking precedence.
+3. Add the server-only `GEMINI_API_KEY` and `GEMINI_MODEL` to enable generation.
+4. Save the variables and redeploy the `main` branch. Environment changes apply to a new deployment; the local ignored `.env.local` file is not uploaded by Git.
+5. In Supabase → Authentication → URL Configuration, allow `https://prompt-chain-chi.vercel.app/auth/callback` for Google sign-in.
+
+Production builds validate the Supabase URL and publishable key before compilation. Missing settings now fail with the exact variable names and setup instructions, instead of deploying successfully and returning HTTP 500 on the homepage. The check also reads local `.env*` files through Next.js's normal environment loading. No separate Vercel–Supabase integration or database password is required for this application's Data API and Auth clients.
 
 Secrets stay in `.env.local` or Vercel environment variables and must not be committed. `AI_MODEL_ENCRYPTION_KEY` from the older admin application is unused here: this application uses its server-side Gemini key.
 
