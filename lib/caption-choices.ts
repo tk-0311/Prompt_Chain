@@ -66,4 +66,3 @@ export function allCaptionOptionsSchema(anthropic = false) {
 }
 
 export const ALL_CAPTION_OUTPUT_CONTRACT = 'Required output contract (overrides any different count or format in the prompt step): Return only JSON with a captions object containing exactly three keys: dry, wholesome, absurd. Each key must contain exactly three strings, giving nine captions total. Example shape: {"captions":{"dry":["...","...","..."],"wholesome":["...","...","..."],"absurd":["...","...","..."]}}. All nine captions must be distinct, each 1–280 characters, with a different joke or angle. Dry: understated, deadpan observations. Wholesome: warm, playful, gentle humor. Absurd: surreal, unexpected exaggeration grounded in the photo. No numbering or explanations.';
-

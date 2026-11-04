@@ -91,4 +91,3 @@ test('credential failures record no model text and mark the failing link', async
   assert.ok(records[0].p_steps.every(step => step.response === null));
   assert.doesNotMatch(JSON.stringify(records), /private-key-error/);
 });
-

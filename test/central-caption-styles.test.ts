@@ -103,4 +103,3 @@ test('all structured-output providers require three named groups and validate ca
     }
   }
 });
-
