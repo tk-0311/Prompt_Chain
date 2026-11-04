@@ -1,4 +1,4 @@
-export type Step = { id: string; title: string; prompt: string; model: string; include_image: boolean; output_type: 'text' | 'image' };
+export type Step = { model_id?: string | null; provider?: string; api_base_url?: string | null; model_name?: string; id: string; title: string; prompt: string; model: string; include_image: boolean; output_type: 'text' | 'image' };
 export type Chain = { id: string; name: string; description: string; revision: number; updated_at: string; created_at: string; prompt_chain_steps: (Step & {position: number})[] };
 export type Media = { path: string; mime_type: string; url?: string };
 export type Output = { position: number; title: string; model: string; text: string; media: Media[]; duration_ms: number };
@@ -23,12 +23,13 @@ export function parseChain(value: unknown) {
     ids.add(step.id);
     if (typeof step.title !== 'string' || !step.title.trim() || step.title.trim().length > 100) throw new Error(`Name step ${index + 1} (up to 100 characters).`);
     if (typeof step.prompt !== 'string' || !step.prompt.trim() || step.prompt.length > 12000) throw new Error(`Add a prompt to step ${index + 1} (up to 12,000 characters).`);
-    if (typeof step.model !== 'string' || !/^gemini-[a-zA-Z0-9._-]{1,95}$/.test(step.model)) throw new Error(`Choose a Gemini model for step ${index + 1}.`);
+    if (step.model_id !== undefined && step.model_id !== null && (typeof step.model_id !== 'string' || !uuidPattern.test(step.model_id))) throw new Error(`Choose a registered model for step ${index + 1}.`);
+    if (typeof step.model !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/.test(step.model) || step.model.includes('://')) throw new Error(`Choose a registered model for step ${index + 1}.`);
     if (typeof step.include_image !== 'boolean' || !['text','image'].includes(String(step.output_type))) throw new Error(`Check the settings for step ${index + 1}.`);
     for (const match of step.prompt.matchAll(/\{\{step:(\d+)\}\}/g)) {
       if (+match[1] < 1 || +match[1] > index) throw new Error(`Step ${index + 1} can only reference earlier steps.`);
     }
-    return { id: step.id, title: step.title.trim(), prompt: step.prompt.trim(), model: step.model, include_image: step.include_image, output_type: step.output_type as Step['output_type'] };
+    return { ...(step.model_id ? {model_id: step.model_id as string} : {}), id: step.id, title: step.title.trim(), prompt: step.prompt.trim(), model: step.model, include_image: step.include_image, output_type: step.output_type as Step['output_type'] };
   });
   if (body.id !== null && body.id !== undefined && (typeof body.id !== 'string' || !uuidPattern.test(body.id))) throw new Error('Invalid chain ID.');
   if (body.id && (!Number.isInteger(body.revision) || Number(body.revision) < 1)) throw new Error('Reload this chain before saving.');

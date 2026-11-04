@@ -16,3 +16,16 @@
 
 .mobile-logout{display:none}.delete-dialog{border:0;padding:0;background:transparent;color:var(--ink);max-width:calc(100vw - 40px);border-radius:12px}.delete-dialog::backdrop{background:#0b0b1a80;backdrop-filter:blur(3px)}.delete-dialog .modal{box-shadow:none}.delete-dialog:not([open]){display:none}
 @media(max-width:760px){.mobile-logout{display:inline-flex}.sidebar-bottom{display:flex;align-items:center;gap:10px}}
+
+.model-info { margin: 12px 0 18px; font-size: 12px; line-height: 1.6; }
+.model-info > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.model-info a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.model-info .hint { margin: 5px 0; }
+.model-capability { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+.model-capability.vision { color: var(--ink); background: var(--surface); }
+.model-refresh { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 12px; }
+.step-config select { width: 100%; min-width: 0; }
+.step-config label { min-width: 0; }
+
+.model-refresh > span { font-size: 9px; color: var(--muted); }
+@media(max-width:500px) { .model-refresh > span { display: none; } .model-info .meta { overflow-wrap: anywhere; } }

@@ -19,7 +19,7 @@ test('chain validation rejects duplicate IDs, missing prompts, forward reference
   assert.throws(()=>parseChain({...valid,steps:[{...first,prompt:'{{step:2}}'}]}),/earlier/);
   assert.throws(()=>parseChain({...valid,steps:Array.from({length:21},()=>step('Too many'))}),/1–20/);
   assert.throws(()=>parseChain({...valid,id:crypto.randomUUID(),revision:0}),/Reload/);
-  assert.throws(()=>parseChain({...valid,steps:[{...first,model:'../../arbitrary-url'}]}),/Gemini/);
+  assert.throws(()=>parseChain({...valid,steps:[{...first,model:'../../arbitrary-url'}]}),/registered/);
 });
 test('prompts use actual prior outputs after reordering and do not recursively interpolate their content',()=>{
   const output:Output={position:0,title:'First',model:'gemini-3.6-flash',text:'a cat {{input}}',media:[],duration_ms:1};

@@ -1,6 +1,8 @@
 import { requireSuperadmin, json, errorResponse, checkOrigin, HttpError, readJson } from '@/lib/server';
 import { uuidPattern, buildPrompt, type Run, type Output, type Media } from '@/lib/domain';
-import { generate } from '@/lib/gemini';
+import { generateWithModel } from '@/lib/ai-provider';
+import { loadModelCatalog, loadModelApiKey } from '@/lib/model-catalog';
+import { resolveStepModel, validateModelInput } from '@/lib/models';
 import { loadRun } from '@/lib/runs';
 export const maxDuration = 60;
 export async function POST(request:Request,context:{params:Promise<{id:string}>}) {
@@ -16,12 +18,15 @@ export async function POST(request:Request,context:{params:Promise<{id:string}>}
       const {data:prior,error} = await client.from('prompt_chain_run_steps').select('position,title,model,text,media,duration_ms').eq('run_id',id).order('position');
       if(error) throw new Error('Could not load previous step outputs.'); const outputs = prior as Output[];
       const images: Media[] = [...(step.include_image ? run.input_media : []),...(outputs.at(-1)?.media ?? [])].slice(0,3);
+      const model = resolveStepModel(step, await loadModelCatalog(client));
+      validateModelInput(model, images.length > 0, step.output_type);
+      const key = await loadModelApiKey(client, model);
       const imageData = await Promise.all(images.map(async media=> {
         const download = await client.storage.from('prompt-chain-media').download(media.path);
         if(download.error) throw new Error('Could not read an input image.');
         return {mimeType:media.mime_type,base64:Buffer.from(await download.data.arrayBuffer()).toString('base64')};
       }));
-      const result = await generate(step.model,process.env.GEMINI_API_KEY ?? '',buildPrompt(step,run.input_text,outputs),imageData,step.output_type);
+      const result = await generateWithModel(model,key,buildPrompt(step,run.input_text,outputs),imageData,step.output_type);
       const media:Media[] = [];
       for(const image of result.media) {
         const path = `${user.id}/${id}/${run.next_step}-${crypto.randomUUID()}.${image.mimeType === 'image/jpeg' ? 'jpg' : image.mimeType.split('/')[1]}`;

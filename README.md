@@ -1,6 +1,6 @@
 # Prompt Studio
 
-A standalone Next.js application for The Humor Project. Build sequential prompt chains, edit and reorder steps, generate text or images with Gemini, and inspect the input, saved prompts, and output of every run.
+A standalone Next.js application for The Humor Project. Build sequential prompt chains, edit and reorder steps, choose shared Supabase AI models for each step, and inspect the input, saved prompts, and output of every run.
 
 ## Features
 
@@ -19,7 +19,7 @@ Use Node.js 24 or a compatible current Vercel Node.js runtime.
 
 ```sh
 npm ci
-cp .env.example .env.local
+# Create .env.local with the environment values below
 npm run dev
 ```
 
@@ -30,14 +30,28 @@ Open http://localhost:4400. Configure the environment values below. There is no 
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project API URL; `SUPABASE_URL` is also accepted |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser-safe publishable key; `SUPABASE_PUBLISHABLE_KEY` is also accepted; never use a service-role key |
 | `GEMINI_API_KEY` | Server-only Gemini API key |
-| `GEMINI_MODEL` | Default text model, e.g. `gemini-3.6-flash` |
+| `GEMINI_MODEL` | Preferred catalog model, e.g. `gemini-3.6-flash`; falls back to a configured model |
+| `AI_MODEL_ENCRYPTION_KEY` | Same server-only 64-character hex secret as HP Admin Panel; opens saved model API keys |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY` | Optional server provider keys when that registered model has no saved key |
 | `APP_URL` | Optional canonical app origin, e.g. `https://your-app.vercel.app`; omit to use the current request origin |
 
-The editor fetches current Gemini model availability. Choose a model that supports image generation for **Image + text** steps; `gemini-3.1-flash-image` was available during verification. Model access, quota, and billing depend on your Gemini account.
+The editor loads `ai_models` from the existing Supabase database. Manage models and saved API keys in HP Admin Panel, then use **Refresh models** in the chain editor. Each step selects its own registered model. Saved encrypted credentials take precedence over provider environment keys, using the same AES-256-GCM format and identity binding as HP Admin Panel. Credentials never enter browser responses or run snapshots.
+
+Capabilities checked against official provider documentation on November 4, 2026:
+
+| Registered model | Input | Output |
+| --- | --- | --- |
+| [Gemini 3.1 Flash Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite) | Image + text | Text |
+| [Gemini 3.6 Flash](https://aistudio.google.com/docs/models/gemini-3.6-flash) | Image + text | Text |
+| [Groq GPT-OSS 20B](https://console.groq.com/docs/model/openai/gpt-oss-20b) | Text only | Text |
+
+The capability registry in `lib/models.ts` matches exact provider, model ID, and endpoint identities. Newly registered models appear automatically and can receive text requests through the Gemini, OpenAI Responses, Anthropic Messages, Grok, or OpenAI-compatible adapters. Unknown image capabilities display **Image support unverified** and stay blocked until provider specifications are added to the registry. Image understanding does not imply image generation. None of the three current models generates images, so their image-output option is disabled. Model access, quota, and billing remain provider-dependent.
+
+An image-capable Gemini step can describe the source image, then Groq can turn that text into jokes and captions. Turn off **Include the original source image** for text-only steps. The server validates the full chain and credentials before creating a run and checks the selected model again before every provider call. Runs retain provider/model/endpoint identities and stop if an identity changes rather than switching providers mid-run.
 
 ## Database setup
 
-The schema has been applied to the configured Supabase project. For another existing Humor Project database, apply [`database/prompt-studio.sql`](database/prompt-studio.sql) once. It expects `profiles.user_id`, `profiles.role`, Supabase Auth, and Storage. It adds `is_superadmin`, migrates existing `role = 'admin'` accounts to true, creates the four Prompt Studio tables, transactional RPCs, row policies, and the private `prompt-chain-media` bucket. The legacy role column remains available for the other existing applications.
+The schema has been applied to the configured Supabase project. For another existing Humor Project database, apply [`database/prompt-studio.sql`](database/prompt-studio.sql) once. It expects `profiles.user_id`, `profiles.role`, Supabase Auth, and Storage. Then apply [`database/shared-model-catalog.sql`](database/shared-model-catalog.sql), which links steps to the shared `ai_models` table and expands model IDs beyond Gemini. It preserves the legacy role helper, shared catalog policies, and both existing applications’ defaults. Deleting a catalog model leaves the chain step editable with its reference cleared; historical run snapshots remain intact. The base schema adds `is_superadmin`, migrates existing `role = 'admin'` accounts to true, creates the four Prompt Studio tables, transactional RPCs, row policies, and the private `prompt-chain-media` bucket. The legacy role column remains available for the other existing applications.
 
 Only a trusted database administrator may grant or revoke the new flag. Authenticated users have no INSERT or UPDATE privilege on it. The application uses the user's session and publishable key throughout; no service-role key is required.
 
@@ -56,13 +70,13 @@ To connect the existing Supabase project:
 
 1. Open [Vercel → prompt-chain → Settings → Environment Variables](https://vercel.com/columbia-under/prompt-chain/settings/environment-variables).
 2. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` using the matching values in local `.env.local`. Select **Production** and any **Preview** environments you use. The equivalent server-only names `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are also accepted, with server-only values taking precedence.
-3. Add the server-only `GEMINI_API_KEY` and `GEMINI_MODEL` to enable generation.
+3. Add the same server-only `AI_MODEL_ENCRYPTION_KEY` used by HP Admin Panel to read saved model keys. Add `GEMINI_API_KEY` (and optional `GEMINI_MODEL`) for registered Gemini models without a saved key. Configure any other provider environment keys only if needed.
 4. Save the variables and redeploy the `main` branch. Environment changes apply to a new deployment; the local ignored `.env.local` file is not uploaded by Git.
 5. In Supabase → Authentication → URL Configuration, allow `https://prompt-chain-chi.vercel.app/auth/callback` for Google sign-in.
 
 Production builds validate the Supabase URL and publishable key before compilation. Missing settings now fail with the exact variable names and setup instructions, instead of deploying successfully and returning HTTP 500 on the homepage. The check also reads local `.env*` files through Next.js's normal environment loading. No separate Vercel–Supabase integration or database password is required for this application's Data API and Auth clients.
 
-Secrets stay in `.env.local` or Vercel environment variables and must not be committed. `AI_MODEL_ENCRYPTION_KEY` from the older admin application is unused here: this application uses its server-side Gemini key.
+Secrets stay in `.env.local` or Vercel environment variables and must not be committed. `AI_MODEL_ENCRYPTION_KEY` must match HP Admin Panel in every Vercel environment that uses the shared saved credentials.
 
 ## Prompt inputs and outputs
 
