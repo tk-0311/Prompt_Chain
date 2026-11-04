@@ -3,6 +3,7 @@ import type { Step } from './domain';
 export const PROVIDERS = { gemini: 'Google Gemini', openai: 'OpenAI', grok: 'Grok (xAI)', anthropic: 'Anthropic', openai_compatible: 'OpenAI-compatible' } as const;
 export type AiProvider = keyof typeof PROVIDERS;
 export type AiModel = { id: string; name: string; model_id: string; provider: AiProvider; api_base_url?: string | null; has_api_key?: boolean };
+export type ModelCatalog = { models: AiModel[] };
 export type Capabilities = { text_input: boolean | null; image_input: boolean | null; image_output: boolean | null; source: string | null; checked_at: string | null };
 export type CatalogModel = AiModel & { capabilities: Capabilities; configured: boolean; configuration_error?: string };
 
@@ -43,9 +44,10 @@ export function validateModelInput(model: AiModel, images: boolean, outputType: 
   if (outputType === 'image' && (capabilities.image_output !== true || model.provider !== 'gemini')) throw new Error(`${model.name} does not have verified image-generation support. Choose Text output.`);
 }
 export function prepareSteps(steps: Step[], models: AiModel[]): Step[] {
-  return steps.map((step, index) => {
+  let previousActive: Step | undefined;
+  return steps.map((step) => {
     const model = resolveStepModel(step, models);
-    validateModelInput(model, step.include_image || (index > 0 && steps[index - 1].output_type === 'image'), step.output_type);
+    if (step.enabled !== false) { validateModelInput(model, step.include_image || previousActive?.output_type === 'image', step.output_type); previousActive = step; }
     return { ...step, model_id: model.id, model: model.model_id, provider: model.provider, api_base_url: model.api_base_url ?? null, model_name: model.name };
   });
 }

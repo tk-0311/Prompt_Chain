@@ -10,6 +10,7 @@ A standalone Next.js application for The Humor Project. Build sequential prompt 
 - Revision checks prevent silently overwriting another editor's changes.
 - Each run saves an immutable chain revision. Steps execute individually so long chains work within Vercel request limits. Execution leases prevent simultaneous requests from running the same step twice. Interrupted runs can be resumed; failed steps can be retried without rerunning completed steps.
 - Text and image generation; private source uploads and generated images; signed media URLs.
+- Central AI execution for HP Admin Panel and HumorProject Personal, using the same chain and step records as the Studio editor. See [the shared chain/API contract](docs/centralized-prompt-chains.md).
 - Chain-specific history and a paginated workspace media library. Deleting a chain retains its run history.
 - Light, dark, and system themes, persisted in the browser.
 
@@ -51,7 +52,7 @@ An image-capable Gemini step can describe the source image, then Groq can turn t
 
 ## Database setup
 
-The schema has been applied to the configured Supabase project. For another existing Humor Project database, apply [`database/prompt-studio.sql`](database/prompt-studio.sql) once. It expects `profiles.user_id`, `profiles.role`, Supabase Auth, and Storage. Then apply [`database/shared-model-catalog.sql`](database/shared-model-catalog.sql), which links steps to the shared `ai_models` table and expands model IDs beyond Gemini. It preserves the legacy role helper, shared catalog policies, and both existing applications’ defaults. Deleting a catalog model leaves the chain step editable with its reference cleared; historical run snapshots remain intact. The base schema adds `is_superadmin`, migrates existing `role = 'admin'` accounts to true, creates the four Prompt Studio tables, transactional RPCs, row policies, and the private `prompt-chain-media` bucket. The legacy role column remains available for the other existing applications.
+The schema has been applied to the configured Supabase project. For another existing Humor Project database, apply [`database/prompt-studio.sql`](database/prompt-studio.sql) once. It expects `profiles.user_id`, `profiles.role`, Supabase Auth, and Storage. Then apply [`database/shared-model-catalog.sql`](database/shared-model-catalog.sql), which links steps to the shared `ai_models` table and expands model IDs beyond Gemini. It preserves the legacy role helper, shared catalog policies, and both existing applications’ defaults. Deleting a catalog model leaves the chain step editable with its reference cleared; historical run snapshots remain intact. The base schema adds `is_superadmin`, migrates existing `role = 'admin'` accounts to true, creates the four Prompt Studio tables, transactional RPCs, row policies, and the private `prompt-chain-media` bucket. The legacy role column remains available for the other existing applications. The subsequent [`database/centralized-caption-chains.sql`](database/centralized-caption-chains.sql) migration unifies their configured caption chains with these same tables; [`test/centralized-database.sql`](test/centralized-database.sql) verifies migration preservation and authorization in a rolled-back transaction.
 
 Only a trusted database administrator may grant or revoke the new flag. Authenticated users have no INSERT or UPDATE privilege on it. The application uses the user's session and publishable key throughout; no service-role key is required.
 
@@ -80,7 +81,7 @@ Secrets stay in `.env.local` or Vercel environment variables and must not be com
 
 ## Prompt inputs and outputs
 
-Each prompt automatically receives the original starting text and the previous step's text output. You can place `{{input}}`, `{{previous}}`, or `{{step:1}}` (an earlier step number) inside a prompt. Step-number references follow the current ordering and are validated when saving.
+Each prompt automatically receives the original starting text and the previous step's text output. You can place `{{input}}`, `{{previous}}`, or `{{step:1}}` (an earlier step number) inside a prompt. Step-number references follow the active step ordering and are validated when saving. Disabled steps remain editable and are skipped during execution.
 
 The **Include the original source image** setting attaches the uploaded source to that step. Generated images from the immediately previous step are passed forward automatically. Upload PNG, JPEG, or WebP files under 3 MB. Generated files are limited to 10 MB each and stay private. Signed links expire after an hour; refresh the run or history to renew them.
 

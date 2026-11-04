@@ -29,7 +29,7 @@ export async function POST(request:Request) {
     let steps: Step[];
     try {
       const models = await loadModelCatalog(client);
-      const ordered = chain.prompt_chain_steps.sort((a:{position:number},b:{position:number})=>a.position-b.position).map(({id,title,prompt,model,model_id,include_image,output_type}:Step)=>({id,title,prompt,model,model_id,include_image,output_type}));
+      const ordered = chain.prompt_chain_steps.sort((a:{position:number},b:{position:number})=>a.position-b.position).map(({id,title,prompt,model,model_id,include_image,output_type,enabled}:Step)=>({id,title,prompt,model,model_id,include_image,output_type,enabled})).filter((step:Step)=>step.enabled!==false);
       steps = prepareSteps(ordered, models);
       await Promise.all([...new Set(steps.map(step => step.model_id))].map(id => loadModelApiKey(client, resolveStepModel(steps.find(step => step.model_id === id)!, models))));
     } catch (error) { throw new HttpError(400, error instanceof Error ? error.message : 'Check model configuration.'); }
