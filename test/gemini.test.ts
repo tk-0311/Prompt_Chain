@@ -20,3 +20,16 @@ test('image generation requests modalities and verifies returned image signature
   const result=await generate('gemini-image','key','Draw something',[],'image',transport);
   assert.deepEqual(modalities,['TEXT','IMAGE']);assert.equal(result.media[0].mimeType,'image/png');assert.equal(imageMime(Buffer.from('<svg>bad</svg>')),null);
 });
+
+// Temporary provider outages must give retry guidance without revealing raw errors.
+test('temporary Gemini outages preserve a safe HTTP status and retry guidance', async () => {
+  for (const status of [500, 502, 503, 504]) {
+    await assert.rejects(() => generate('gemini-3.6-flash', 'server-key', 'Write a caption', [], 'text', reply({error:{message:'private-provider-detail'}}, status)), error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, new RegExp(`temporarily unavailable \\(HTTP ${status}\\)`));
+      assert.match(error.message, /Retry this step/);
+      assert.doesNotMatch(error.message, /private-provider-detail|server-key/);
+      return true;
+    });
+  }
+});

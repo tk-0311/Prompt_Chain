@@ -4,6 +4,7 @@ import { imageMime } from '@/lib/gemini';
 import { loadModelCatalog, loadModelApiKey } from '@/lib/model-catalog';
 import { prepareSteps, resolveStepModel } from '@/lib/models';
 import { runSelect, signRun, loadRun } from '@/lib/runs';
+import { runInputProblem } from '@/lib/run-input';
 export const maxDuration = 60;
 export async function GET(request:Request) {
   try {
@@ -23,13 +24,14 @@ export async function POST(request:Request) {
     if(typeof chainId !== 'string' || !uuidPattern.test(chainId)) throw new HttpError(400,'Choose a saved chain.');
     if(typeof input !== 'string' || input.length > 10000) throw new HttpError(400,'Keep the input under 10,000 characters.');
     const image = file instanceof File && file.size ? file : null;
-    if(!input.trim() && !image) throw new HttpError(400,'Add text or an image to start this run.');
     const {data:chain,error} = await client.from('prompt_chains').select('*,prompt_chain_steps(*)').eq('id',chainId).maybeSingle();
     if(error || !chain) throw new HttpError(404,'This chain no longer exists.');
+    const ordered = chain.prompt_chain_steps.sort((a:{position:number},b:{position:number})=>a.position-b.position).map(({id,title,prompt,model,model_id,include_image,output_type,enabled}:Step)=>({id,title,prompt,model,model_id,include_image,output_type,enabled})).filter((step:Step)=>step.enabled!==false);
+    const inputProblem = runInputProblem(ordered, !!image);
+    if(inputProblem) throw new HttpError(400,inputProblem);
     let steps: Step[];
     try {
       const models = await loadModelCatalog(client);
-      const ordered = chain.prompt_chain_steps.sort((a:{position:number},b:{position:number})=>a.position-b.position).map(({id,title,prompt,model,model_id,include_image,output_type,enabled}:Step)=>({id,title,prompt,model,model_id,include_image,output_type,enabled})).filter((step:Step)=>step.enabled!==false);
       steps = prepareSteps(ordered, models);
       await Promise.all([...new Set(steps.map(step => step.model_id))].map(id => loadModelApiKey(client, resolveStepModel(steps.find(step => step.model_id === id)!, models))));
     } catch (error) { throw new HttpError(400, error instanceof Error ? error.message : 'Check model configuration.'); }

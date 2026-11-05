@@ -9,9 +9,9 @@ A standalone Next.js application for The Humor Project. Build sequential prompt 
 - Chain and step create, edit, and delete; drag handles and move buttons for reordering. Save commits the chain and all its steps in one transaction.
 - Revision checks prevent silently overwriting another editor's changes.
 - Each run saves an immutable chain revision. Steps execute individually so long chains work within Vercel request limits. Execution leases prevent simultaneous requests from running the same step twice. Interrupted runs can be resumed; failed steps can be retried without rerunning completed steps.
-- Text and image generation; private source uploads and generated images; signed media URLs.
+- Text and caption generation with the current catalog; private source uploads and signed media URLs. Image output is available only for models with verified image-generation support.
 - Central AI execution for HP Admin Panel and HumorProject Personal, using the same chain and step records as the Studio editor. See [the shared chain/API contract](docs/centralized-prompt-chains.md).
-- Chain-specific history and a paginated workspace media library. Deleting a chain retains its run history.
+- Chain-specific history and a paginated **Media & responses** library. Every native step shows its response, prompt template and submitted prompt. A separate **Application responses** tab displays saved HP Admin Panel and HumorProject Personal responses. Older app records do not contain prompt or chain snapshots and are labelled accordingly. Deleting a chain retains its native run history.
 - Light, dark, and system themes, persisted in the browser.
 
 ## Local development
@@ -91,7 +91,7 @@ The [`database/app-chain-selection.sql`](database/app-chain-selection.sql) migra
 
 Each prompt automatically receives the original starting text and the previous step's text output. You can place `{{input}}`, `{{previous}}`, or `{{step:1}}` (an earlier step number) inside a prompt. Step-number references follow the active step ordering and are validated when saving. Disabled steps remain editable and are skipped during execution.
 
-The **Include the original source image** setting attaches the uploaded source to that step. Generated images from the immediately previous step are passed forward automatically. Upload PNG, JPEG, or WebP files under 3 MB. Generated files are limited to 10 MB each and stay private. Signed links expire after an hour; refresh the run or history to renew them.
+Starting text is optional: a saved prompt can contain the complete task. An enabled step with **Include the original source image** requires a source upload; an uploaded image must be used by at least one enabled step. The setting attaches the uploaded source to that step. Generated images from the immediately previous step are passed forward automatically. Upload PNG, JPEG, or WebP files under 3 MB. Generated files are limited to 10 MB each and stay private. Signed links expire after an hour; refresh the run or history to renew them. A missing or unavailable image is labelled in history while the saved prompts and text responses remain readable.
 
 Runs continue step by step while the browser stays open. Closing the browser pauses before the next request; use **Resume run** in history. If a server request was interrupted, its lease expires after 90 seconds. An explicit retry can then repeat that step; a provider request interrupted after generation may incur a second charge on retry.
 

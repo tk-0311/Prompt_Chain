@@ -12,8 +12,15 @@ test('production service routes verify app signatures, user sessions, surface ac
   let role = 'user'; let allowed = true; let authCalls = 0; let records = 0; let modelReads = 0;
   let studioAccess: boolean | null = null; let credentialsReady = false; let assignmentWrites = 0;
   const alternativeId = crypto.randomUUID(); const alternativeStepId = crypto.randomUUID();
+  const textChainId = crypto.randomUUID(); const imageChainId = crypto.randomUUID();
+  let nativeRunInserts = 0; let appResponseReads = 0;
+  const nativeRuns = new Map<string, Record<string, unknown>>();
+  const appResponseSummary = { id: crypto.randomUUID(), surface: 'admin_panel', status: 'completed', step_count: 1, duration_ms: 42, failure_phase: null, created_at: '2026-11-04T12:00:00Z' };
+  const appResponse = { ...appResponseSummary, steps: [{ index: 1, position: 1, title: 'Captions', model: 'gemini-3.6-flash', modelName: 'Gemini', provider: 'gemini', includeImage: true, status: 'completed', response: 'Visible fixture caption response.', durationMs: 42 }] };
   const assignments = ['admin_panel', 'humor_project'].map(surface => ({ surface, chain_id: chainId, updated_at: '2026-11-04T23:37:32.123456+00:00' }));
   const chain = { id: chainId, revision: 1, name: 'Fixture captions', description: '', surface: 'humor_project', steps: [{ id: stepId, position: 0, title: 'Describe', prompt: 'Describe the image.', model_id: modelId, model: 'gemini-3.6-flash', include_image: true, output_type: 'text', enabled: true }] };
+  const textChain = { id: textChainId, revision: 1, name: 'Prompt only', description: '', prompt_chain_steps: [{ ...chain.steps[0], include_image: false, prompt: 'Write five funny cat captions.' }] };
+  const imageChain = { id: imageChainId, revision: 1, name: 'Image required', description: '', prompt_chain_steps: chain.steps };
   const mock = createServer(async (request, response) => {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}; const url = new URL(request.url!, 'http://localhost');
@@ -21,7 +28,34 @@ test('production service routes verify app signatures, user sessions, surface ac
     if (url.pathname === '/auth/v1/user') { authCalls++; if (request.headers.authorization === 'Bearer invalid') { response.statusCode = 401; data = { message: 'Invalid JWT' }; } else data = { id: userId, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() }; }
     else if (url.pathname === '/rest/v1/profiles') data = { role, is_superadmin: studioAccess ?? role === 'admin' };
     else if (url.pathname === '/rest/v1/prompt_chain_assignments') data = assignments;
-    else if (url.pathname === '/rest/v1/prompt_chains') data = url.searchParams.get('id') === `eq.${alternativeId}` ? { id: alternativeId, revision: 2, name: 'Alternate captions', description: '', prompt_chain_steps: [{ ...chain.steps[0], id: alternativeStepId }] } : null;
+    else if (url.pathname === '/rest/v1/prompt_chains') {
+      const id = url.searchParams.get('id');
+      data = id === `eq.${alternativeId}` ? { id: alternativeId, revision: 2, name: 'Alternate captions', description: '', prompt_chain_steps: [{ ...chain.steps[0], id: alternativeStepId }] }
+        : id === `eq.${textChainId}` ? textChain : id === `eq.${imageChainId}` ? imageChain : null;
+    }
+    else if (url.pathname === '/rest/v1/prompt_chain_runs') {
+      if (request.method === 'POST') {
+        nativeRunInserts++;
+        assert.equal(body.created_by, userId);
+        nativeRuns.set(body.id, { ...body, status: 'queued', next_step: 0, error: null, created_at: new Date().toISOString(), prompt_chain_run_steps: [] });
+        data = null;
+      } else {
+        const id = url.searchParams.get('id');
+        data = id ? nativeRuns.get(id.slice(3)) ?? null : [...nativeRuns.values()];
+      }
+    }
+    else if (url.pathname === '/rest/v1/ai_caption_chain_runs') {
+      appResponseReads++;
+      const id = url.searchParams.get('id');
+      if (id) {
+        assert.equal(url.searchParams.get('select')?.split(',').includes('steps'), true);
+        data = id === `eq.${appResponse.id}` ? appResponse : null;
+      } else {
+        assert.equal(url.searchParams.get('select')?.split(',').includes('steps'), false, 'list queries must not load private response bodies');
+        const surface = url.searchParams.get('surface');
+        data = surface && surface !== `eq.${appResponse.surface}` ? [] : [appResponseSummary];
+      }
+    }
     else if (url.pathname === '/rest/v1/rpc/assign_prompt_chain') {
       const current = assignments.find(item => item.surface === body.p_surface)!;
       if (current.chain_id !== body.p_expected_chain_id || current.updated_at !== body.p_expected_updated_at) { response.statusCode = 409; data = { code: '40001', message: 'Changed' }; }
@@ -70,6 +104,48 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.equal((await choose(selection)).status, 503); assert.equal(assignmentWrites, 0, 'credentials checked before assignment'); credentialsReady = true;
     const chosen = await choose(selection); assert.equal(chosen.status, 200); assert.equal((await chosen.json()).assignment.chain_id, alternativeId); assert.equal(assignmentWrites, 1); assert.equal(assignments[1].chain_id, chainId);
     assert.equal((await choose(selection)).status, 409); assert.equal(assignmentWrites, 1, 'stale selection must not overwrite the assignment');
+
+    // Native runs use the same cookie/flag/origin boundary, without invoking an AI provider.
+    const startNative = (id: string, options: { signedIn?: boolean; origin?: string; image?: boolean; text?: string } = {}) => {
+      const form = new FormData(); form.set('chain_id', id); form.set('input_text', options.text ?? '');
+      if (options.image) form.set('image', new Blob([Buffer.from(body.image.base64, 'base64')], { type: 'image/png' }), 'source.png');
+      return fetch(base + '/api/runs', { method: 'POST', headers: { Origin: options.origin ?? base, ...(options.signedIn === false ? {} : { Cookie: cookie }) }, body: form });
+    };
+    const readsBeforeNative = modelReads;
+    assert.equal((await startNative(textChainId, { signedIn: false })).status, 401);
+    studioAccess = false; assert.equal((await startNative(textChainId)).status, 403); studioAccess = true;
+    assert.equal((await startNative(textChainId, { origin: 'https://other.example.org' })).status, 403);
+    assert.equal(nativeRunInserts, 0); assert.equal(modelReads, readsBeforeNative, 'unauthorized requests must not read model credentials');
+
+    const missingSource = await startNative(imageChainId, { text: 'Describe a cat' });
+    assert.equal(missingSource.status, 400); assert.match((await missingSource.json()).error, /Add a source image/);
+    const unusedSource = await startNative(textChainId, { image: true });
+    assert.equal(unusedSource.status, 400); assert.match((await unusedSource.json()).error, /does not use a source image/);
+    assert.equal(nativeRunInserts, 0); assert.equal(modelReads, readsBeforeNative, 'input problems must be reported before credential checks or creating runs');
+
+    const promptOnly = await startNative(textChainId);
+    const startedRun = await promptOnly.json();
+    assert.equal(promptOnly.status, 201); assert.equal(nativeRunInserts, 1);
+    assert.equal(startedRun.run.chain_id, textChainId); assert.equal(startedRun.run.input_text, '');
+    assert.deepEqual(startedRun.run.input_media, []); assert.equal(startedRun.run.status, 'queued');
+    assert.equal(startedRun.run.steps[0].prompt, 'Write five funny cat captions.');
+    assert.deepEqual(startedRun.run.prompt_chain_run_steps, []);
+    assert.doesNotMatch(JSON.stringify(startedRun), /fixture-provider-key|encrypted_api_key/);
+
+    const responseDetailPath = `/api/responses/${appResponse.id}`;
+    for (const responsePath of ['/api/responses', responseDetailPath]) {
+      assert.equal((await fetch(base + responsePath)).status, 401);
+      studioAccess = false; assert.equal((await fetch(base + responsePath, { headers: { Cookie: cookie } })).status, 403); studioAccess = true;
+    }
+    assert.equal(appResponseReads, 0, 'app responses must not be read before checking the superadmin flag');
+    const responseList = await fetch(base + '/api/responses?offset=0&surface=admin_panel', { headers: { Cookie: cookie } });
+    assert.equal(responseList.status, 200); assert.match(responseList.headers.get('cache-control')!, /private, no-store/);
+    const summaries = await responseList.json(); assert.deepEqual(summaries, { runs: [appResponseSummary], hasMore: false });
+    assert.doesNotMatch(JSON.stringify(summaries), /Visible fixture caption response|"steps"/);
+    const responseDetail = await fetch(base + responseDetailPath, { headers: { Cookie: cookie } });
+    assert.equal(responseDetail.status, 200); assert.match(responseDetail.headers.get('cache-control')!, /private, no-store/);
+    assert.deepEqual((await responseDetail.json()).run.steps, appResponse.steps);
+    assert.equal((await fetch(base + `/api/responses/${crypto.randomUUID()}`, { headers: { Cookie: cookie } })).status, 404);
   } finally {
     if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); }
     await new Promise<void>((resolve, reject) => mock.close(error => error ? reject(error) : resolve()));

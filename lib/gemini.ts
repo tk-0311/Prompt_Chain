@@ -15,6 +15,7 @@ export async function generate(model: string, key: string, prompt: string, image
     });
   } catch { throw new Error('The model request timed out or could not connect. You can retry this step.'); }
   if(!response.ok) {
+    if(response.status >= 500) throw new Error(`Gemini is temporarily unavailable (HTTP ${response.status}). Retry this step shortly.`);
     throw new Error(response.status === 429 ? 'Gemini quota or rate limit reached. Wait before retrying.' : [401,403].includes(response.status) ? 'Gemini rejected the server API key. Check its permissions.' : response.status === 404 ? 'This model is unavailable. Choose an available Gemini model.' : 'Gemini rejected this request. Check model and image-output support, then retry.');
   }
   const raw = await response.text();

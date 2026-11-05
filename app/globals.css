@@ -54,3 +54,64 @@
 .chain-assignment-message { margin-top: 10px; padding: 9px 11px; border-radius: 6px; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 @media(max-width:1100px) { .chain-assignment-row { grid-template-columns: 1fr; gap: 15px; } .chain-assignment-current { margin-top: 8px; } }
 @media(max-width:500px) { .chain-assignments-header { gap: 12px; } .chain-assignments-header h2 { font-size: 17px; } .chain-assignments-header .secondary { padding: 0 10px; } .chain-assignment-controls { align-items: stretch; flex-direction: column; } .chain-assignment-controls select { flex: auto; width: 100%; } .chain-assignment-controls button { align-self: flex-start; } }
+
+/* Visible text responses and saved run prompts. */
+.response-run-card .response-section-heading, .app-response-card .response-section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.response-latest { background: var(--bg); }
+.response-result-caption { color: var(--muted); font-size: 10px; margin: -3px 0 12px; overflow-wrap: anywhere; }
+.response-copy { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.response-copy-feedback { font-size: 10px; color: var(--muted); line-height: 1.5; }
+.response-copy-feedback:empty { display: none; }
+.response-steps { border-top: 1px solid var(--line); }
+.response-steps-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 18px 22px; }
+.response-steps-heading h4 { font-size: 12px; font-weight: 600; }
+.response-steps-heading > span { font-size: 10px; color: var(--muted); }
+.response-step { padding: 20px 22px; border-top: 1px solid var(--line); min-width: 0; }
+.response-step-heading { display: flex; align-items: flex-start; gap: 11px; }
+.response-step-heading > div { flex: 1; min-width: 0; }
+.response-step-heading h4, .response-step-heading h5 { font-size: 12px; font-weight: 600; line-height: 1.7; margin: 0; overflow-wrap: anywhere; }
+.response-step-heading > .status { flex-shrink: 0; margin-top: 2px; }
+.response-step-meta { font-size: 10px; color: var(--muted); line-height: 1.7; margin-top: 3px; overflow-wrap: anywhere; }
+.response-step-body { margin: 18px 0 0 34px; min-width: 0; }
+.response-step-body .output-text { font-size: 12px; }
+.response-step-empty { margin: 13px 0 0 34px; color: var(--muted); font-size: 11px; }
+.response-step-failed { color: var(--ink); }
+.response-empty { color: var(--muted); font-size: 11px; }
+.response-prompts { margin: 16px 0 0 34px; font-size: 10px; }
+.response-prompts > summary { color: var(--accent); cursor: pointer; width: fit-content; line-height: 1.7; }
+.response-prompts > div { margin-top: 14px; }
+.response-prompts h6 { font-size: 11px; font-weight: 600; margin: 18px 0 8px; }
+.response-prompts h6:first-child { margin-top: 0; }
+.response-prompts p { color: var(--muted); font-size: 10px; line-height: 1.7; margin: 8px 0; }
+.response-prompts pre { font: 10px/1.8 'SFMono-Regular', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; margin: 9px 0; padding: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.response-source-strip { padding: 18px 22px 0; }
+.response-source-strip > div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 9px; }
+.response-image { margin: 0; min-width: 0; }
+.response-image img { display: block; width: 100%; max-height: 500px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.response-image a > span { display: block; margin-top: 6px; font-size: 10px; color: var(--accent); }
+.response-image-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 14px; }
+.response-source-image { width: 120px; }
+.response-source-image img { height: 80px; object-fit: cover; }
+.response-media-unavailable { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; min-height: 100px; padding: 16px; background: var(--subtle); border: 1px dashed var(--line); border-radius: 6px; color: var(--muted); font-size: 11px; }
+.response-media-unavailable > span:first-child { font-size: 24px; }
+.response-source-image .response-media-unavailable { min-height: 80px; padding: 9px; font-size: 10px; }
+.app-response-history { margin-top: 28px; }
+.app-response-toolbar { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 20px; margin-bottom: 22px; }
+.app-response-toolbar h2 { font-size: 20px; letter-spacing: -.5px; margin-bottom: 7px; }
+.app-response-toolbar p { color: var(--muted); font-size: 11px; max-width: 550px; }
+.app-response-filters { display: flex; align-items: flex-end; gap: 12px; }
+.app-response-filters label { font-size: 10px; min-width: 190px; }
+.app-response-filters select { margin-top: 5px; font-size: 11px; padding: 9px 11px; }
+.app-response-filters .secondary { min-height: 35px; }
+.app-response-list-error { margin-bottom: 20px; }
+.app-response-detail .response-steps { border: 0; }
+.response-history-note { margin: 18px 22px; padding: 11px 13px; color: var(--muted); background: var(--subtle); border-radius: 6px; font-size: 11px; }
+.app-response-failure { margin: 0 22px 18px; font-size: 11px; color: var(--muted); }
+.app-response-error { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px 22px; }
+.app-response-error .error { width: 100%; }
+.run-panel .response-step, .run-panel .response-steps-heading { padding: 16px; }
+.run-panel .response-step-heading { flex-wrap: wrap; }
+.run-panel .response-step-heading > div { flex-basis: calc(100% - 40px); }
+.run-panel .response-step-heading > .status { margin-left: 34px; }
+.run-panel .response-step-body, .run-panel .response-step-empty, .run-panel .response-prompts { margin-left: 0; }
+@media(max-width:600px) { .response-step-heading { flex-wrap: wrap; } .response-step-heading > div { flex-basis: calc(100% - 40px); } .response-step-heading > .status { margin-left: 34px; } .response-step-body, .response-step-empty, .response-prompts { margin-left: 0; } .response-step { padding: 18px; } .response-steps-heading { padding: 16px 18px; } .app-response-filters { width: 100%; } .app-response-filters label { min-width: 0; flex: 1; } .app-response-card > header { align-items: flex-start; } }
