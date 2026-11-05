@@ -72,3 +72,12 @@ test('an empty signed URL is treated as unavailable, and text-only runs need no 
   assert.equal(calls, 0);
   assert.equal(result.prompt_chain_run_steps[1].text, 'The keyboard manager.');
 });
+
+ test('shared caption images and older Studio files are signed from their recorded buckets', async () => {
+  const run=fixture();run.input_media[0].bucket='caption-images';
+  const seen:string[]=[];const result=await signRunMedia(run,async(path,bucket)=>{seen.push(`${bucket}/${path}`);return `https://signed.example/${path}`;});
+  assert.ok(seen.includes('caption-images/source.png'));
+  assert.ok(seen.includes('prompt-chain-media/result.png'));
+  assert.equal(result.input_media[0].bucket,'caption-images');
+  assert.equal(result.prompt_chain_run_steps[0].text,'A cat at a keyboard.');
+ });

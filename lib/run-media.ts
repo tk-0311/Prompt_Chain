@@ -1,12 +1,12 @@
 import type { Media, Run } from './domain';
 
-export async function signRunMedia(run: Run, signPath: (path: string) => Promise<string>): Promise<Run> {
+export async function signRunMedia(run: Run, signPath: (path: string, bucket: string) => Promise<string>): Promise<Run> {
   const sign = (media: Media[]) => Promise.all(media.map(async item => {
     const saved = { ...item };
     delete saved.url;
     delete saved.unavailable;
     try {
-      const url = await signPath(item.path);
+      const url = await signPath(item.path, item.bucket ?? 'prompt-chain-media');
       if (!url) throw new Error('Media URL unavailable.');
       return { ...saved, url };
     } catch {

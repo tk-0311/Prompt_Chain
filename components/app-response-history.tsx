@@ -5,7 +5,7 @@ import type { AppResponseRun, AppResponseSummary, AppResponseSurface } from '@/l
 import { CopyTextButton } from './run-card';
 
 type Page = { runs: AppResponseSummary[]; hasMore: boolean };
-const applicationNames = { admin_panel: 'HP Admin Panel', humor_project: 'HumorProject Personal' };
+const applicationNames = { prompt_studio: 'Prompt Studio', admin_panel: 'HP Admin Panel', humor_project: 'HumorProject Personal' };
 const date = (value: string) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const seconds = (value: number) => `${(value / 1000).toFixed(1)}s`;
 const message = (error: unknown) => error instanceof Error ? error.message : 'Could not load app responses.';
@@ -131,8 +131,8 @@ export default function AppResponseHistory() {
 
   return <section className="app-response-history" aria-label="Application response history">
     <div className="app-response-toolbar">
-      <div><h2>App responses</h2><p>Recorded text responses from HP Admin Panel and HumorProject Personal. Open a run to see every step.</p></div>
-      <div className="app-response-filters"><label htmlFor="response-app-filter">Application<select id="response-app-filter" value={surface} disabled={loading} onChange={event => reset(event.target.value as AppResponseSurface | '')}><option value="">Both apps</option><option value="admin_panel">HP Admin Panel</option><option value="humor_project">HumorProject Personal</option></select></label><button className="secondary small" type="button" disabled={loading} onClick={() => reset()}>{loading && !runs.length ? 'Loading…' : '↻ Refresh'}</button></div>
+      <div><h2>App responses</h2><p>Recorded caption-chain responses from all three platforms. Open a run to see every step.</p></div>
+      <div className="app-response-filters"><label htmlFor="response-app-filter">Application<select id="response-app-filter" value={surface} disabled={loading} onChange={event => reset(event.target.value as AppResponseSurface | '')}><option value="">All sources</option><option value="admin_panel">HP Admin Panel</option><option value="humor_project">HumorProject Personal</option><option value="prompt_studio">Prompt Studio</option></select></label><button className="secondary small" type="button" disabled={loading} onClick={() => reset()}>{loading && !runs.length ? 'Loading…' : '↻ Refresh'}</button></div>
     </div>
     {error && <p className="error app-response-list-error" role="alert">{error} {runs.length ? 'Try loading more again or refresh the history.' : 'Use Refresh to try again.'}</p>}
     {loading && !runs.length ? <p className="awaiting" role="status"><span className="spinner" />Loading app response history…</p> : runs.length ? <div>{runs.map(run => <AppResponseCard key={run.id} summary={run} />)}</div> : !error && <div className="empty"><span className="empty-icon" aria-hidden="true">⌘</span><h3>No recorded app responses yet.</h3><p>New caption requests from {surface ? applicationNames[surface] : 'either connected app'} will appear here when response history is saved.</p></div>}

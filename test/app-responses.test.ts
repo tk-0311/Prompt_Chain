@@ -8,7 +8,7 @@ const parse = (query: string) => parseAppResponseQuery(new URLSearchParams(query
 test('app response history defaults to both applications and supports independent surface pages', () => {
   assert.deepEqual(parse(''), { offset: 0 });
   assert.deepEqual(parse('offset=100000'), { offset: 100000 });
-  for (const surface of ['admin_panel', 'humor_project']) {
+  for (const surface of ['admin_panel', 'humor_project', 'prompt_studio']) {
     assert.deepEqual(parse(`offset=20&surface=${surface}`), { offset: 20, surface });
   }
 });

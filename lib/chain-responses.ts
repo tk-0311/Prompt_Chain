@@ -14,7 +14,7 @@ export type ResponseObserver = (index: number, response: string, durationMs: num
 // and the result returned to community users.
 export async function withChainResponseHistory<T>(
   client: Pick<SupabaseClient, 'rpc'>, catalog: ModelCatalog, chain: CaptionPromptChain,
-  surface: 'admin_panel' | 'humor_project', execute: (capture: ResponseObserver) => Promise<T>,
+  surface: 'admin_panel' | 'humor_project' | 'prompt_studio', execute: (capture: ResponseObserver) => Promise<T>,
 ): Promise<T> {
   chain = { ...chain, steps: chain.steps.filter(step => step.enabled !== false) };
   const startedAt = Date.now();

@@ -18,7 +18,7 @@ export function captionChainProblem(chain: Chain, models: ReadyModel[]): string 
   if (!active[0].include_image) return 'The first active step must include the source image.';
   if (active.some(step => step.output_type !== 'text')) return 'Caption applications require text output from every active step.';
   if (!parseCaptionPromptChain({ ...chain, steps })) return 'Save valid prompts and registered models before assigning this chain.';
-  try { prepareSteps(steps, models); }
+  try { prepareSteps(active, models); }
   catch (error) { return error instanceof Error ? error.message : 'Check model input support.'; }
   for (const step of active) {
     const model = models.find(item => item.id === step.model_id);

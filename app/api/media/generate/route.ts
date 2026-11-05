@@ -1,0 +1,49 @@
+import { requireSuperadmin,checkOrigin,HttpError,json,errorResponse } from '@/lib/server';
+import { ChainFailure } from '@/lib/chain-diagnostics';
+import { uuidPattern,type Output,type Step } from '@/lib/domain';
+import { parseCaptionPromptChain } from '@/lib/chain-contract';
+import { resolveImageInput,ImageSelectionError } from '@/lib/storage/saved-images';
+import { loadModelCatalog,loadModelApiKey } from '@/lib/model-catalog';
+import { runCaptionChain } from '@/lib/caption-chain-runner';
+import { withChainResponseHistory } from '@/lib/chain-responses';
+import { uploadUniqueImage } from '@/lib/storage/image-deduplication';
+import { signCaptionMediaItem } from '@/lib/caption-media';
+export const maxDuration=300;
+
+export async function POST(request:Request) {
+  try {
+    checkOrigin(request);const {client,user}=await requireSuperadmin();
+    if(Number(request.headers.get('content-length'))>4*1024*1024)throw new HttpError(413,'Choose an image up to 3 MB.');
+    const form=await request.formData();const id=form.get('chain_id');const input=form.get('input_text')??'';
+    if(typeof id!=='string'||!uuidPattern.test(id))throw new HttpError(400,'Choose a saved prompt chain.');
+    if(typeof input!=='string'||input.length>10000)throw new HttpError(400,'Keep starting text within 10,000 characters.');
+    const photo=await resolveImageInput(client,form);const bytes=photo.bytes;const mime=photo.mime;
+    const {data:saved,error}=await client.from('prompt_chains').select('*,prompt_chain_steps(*)').eq('id',id).maybeSingle();
+    if(error||!saved)throw new HttpError(404,'This chain is unavailable.');
+    const chain=parseCaptionPromptChain({...saved,steps:[...saved.prompt_chain_steps].sort((a:Step & {position:number},b:Step & {position:number})=>a.position-b.position)});
+    if(!chain)throw new HttpError(400,'Caption media needs a source image on the first enabled step and text output from every enabled step.');
+    const allowance=await client.rpc('claim_caption_attempt');
+    if(allowance.error)throw new HttpError(503,'Could not check the caption generation allowance.');
+    if(!allowance.data)throw new HttpError(429,'Your daily caption-set allowance has been reached.');
+    const catalog={models:await loadModelCatalog(client)};
+    const active=chain.steps.filter(step=>step.enabled!==false);
+    const execution={...chain,steps:active.map((step,index)=>index===0&&input.trim()?{...step,prompt:`${step.prompt}\n\nStarting context (source material):\n<chain-input>\n${input.trim()}\n</chain-input>`}:step)};
+    const responses:Output[]=[];
+    const result=await withChainResponseHistory(client,catalog,execution,'prompt_studio',capture=>runCaptionChain(catalog,execution,'all',
+      {mimeType:mime,base64:Buffer.from(bytes).toString('base64')},model=>loadModelApiKey(client,model),()=>{},undefined,
+      (index,text,duration)=>{capture(index,text,duration);responses.push({position:index,title:active[index].title,model:active[index].model,text,media:[],duration_ms:duration});}));
+    const image=photo.path?{path:photo.path}:await uploadUniqueImage(client,{bucket:'caption-images',userId:user.id,bytes,contentType:mime});
+    const prompt=`Caption chain: ${active.map(step=>step.title).join(' → ')}`.slice(0,3000);
+    const draft=await client.rpc('save_caption_draft',{p_image_path:image.path,p_prompt:prompt,p_model:result.model,p_style:'mixed',p_captions:result.captions});
+    if(draft.error||!draft.data)throw new HttpError(draft.error?.code==='P0001'?429:502,'Could not save the caption options. Please try again.');
+    const association=await client.rpc('link_prompt_chain_caption_media',{p_chain_id:chain.id,p_chain_name:chain.name,p_chain_revision:chain.revision,p_draft_id:draft.data});
+    if(association.error)throw new HttpError(502,'Captions were saved, but their chain link could not be saved. Find them in All generated media.');
+    const {data:record,error:readError}=await client.from('caption_drafts').select('id,image_path,prompt,model,style,captions,published_generation_id,selected_index,created_at').eq('id',draft.data).single();
+    if(readError||!record)throw new HttpError(502,'Captions were saved, but could not be loaded. Refresh the media library.');
+    const item=await signCaptionMediaItem('drafts',record,async path=>{
+      const signed=await client.storage.from('caption-images').createSignedUrl(path,3600);
+      if(signed.error||!signed.data?.signedUrl)throw new Error('Image unavailable');return signed.data.signedUrl;
+    });
+    return json({result:{chain:{id:chain.id,name:chain.name,revision:chain.revision},draft:item,responses}});
+  }catch(error){if(error instanceof ChainFailure)return json({error:error.message,failed_step:error.context},error.httpStatus);return errorResponse(error instanceof ImageSelectionError?new HttpError(error.status,error.message):error);}
+}

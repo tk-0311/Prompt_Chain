@@ -14,9 +14,21 @@ test('production service routes verify app signatures, user sessions, surface ac
   const alternativeId = crypto.randomUUID(); const alternativeStepId = crypto.randomUUID();
   const textChainId = crypto.randomUUID(); const imageChainId = crypto.randomUUID();
   let nativeRunInserts = 0; let appResponseReads = 0;
+  let savedMediaReads = 0; let savedImageSigns = 0; let missingSavedImages = false;
   const nativeRuns = new Map<string, Record<string, unknown>>();
   const appResponseSummary = { id: crypto.randomUUID(), surface: 'admin_panel', status: 'completed', step_count: 1, duration_ms: 42, failure_phase: null, created_at: '2026-11-04T12:00:00Z' };
   const appResponse = { ...appResponseSummary, steps: [{ index: 1, position: 1, title: 'Captions', model: 'gemini-3.6-flash', modelName: 'Gemini', provider: 'gemini', includeImage: true, status: 'completed', response: 'Visible fixture caption response.', durationMs: 42 }] };
+  const publishedMedia = Array.from({ length: 25 }, (_, index) => ({
+    id: crypto.randomUUID(), prompt: 'Caption chain: Describe → Captions', caption: `Published fixture caption ${index + 1}.`,
+    style: 'dry', model: 'gemini-3.6-flash', created_at: new Date(Date.UTC(2026, 10, 5, 10, 0, 60 - index)).toISOString(),
+    image_path: `${userId}/published-${index}.png`, user_id: userId,
+  }));
+  const draftMedia = Array.from({ length: 25 }, (_, index) => ({
+    id: crypto.randomUUID(), prompt: 'Caption chain: Describe → Captions',
+    captions: [`Draft ${index + 1}: a keyboard manager.`, `Draft ${index + 1}: on a paws break.`, `Draft ${index + 1}: nine lives, one deadline.`],
+    style: 'dry', model: 'gemini-3.6-flash', created_at: new Date(Date.UTC(2026, 10, 5, 11, 0, 60 - index)).toISOString(),
+    image_path: `${userId}/draft-${index}.png`, published_generation_id: null, selected_index: null, user_id: userId,
+  }));
   const assignments = ['admin_panel', 'humor_project'].map(surface => ({ surface, chain_id: chainId, updated_at: '2026-11-04T23:37:32.123456+00:00' }));
   const chain = { id: chainId, revision: 1, name: 'Fixture captions', description: '', surface: 'humor_project', steps: [{ id: stepId, position: 0, title: 'Describe', prompt: 'Describe the image.', model_id: modelId, model: 'gemini-3.6-flash', include_image: true, output_type: 'text', enabled: true }] };
   const textChain = { id: textChainId, revision: 1, name: 'Prompt only', description: '', prompt_chain_steps: [{ ...chain.steps[0], include_image: false, prompt: 'Write five funny cat captions.' }] };
@@ -27,6 +39,7 @@ test('production service routes verify app signatures, user sessions, surface ac
     let data: unknown = {};
     if (url.pathname === '/auth/v1/user') { authCalls++; if (request.headers.authorization === 'Bearer invalid') { response.statusCode = 401; data = { message: 'Invalid JWT' }; } else data = { id: userId, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() }; }
     else if (url.pathname === '/rest/v1/profiles') data = { role, is_superadmin: studioAccess ?? role === 'admin' };
+    else if (url.pathname === '/rest/v1/rpc/publish_caption_choice') data = publishedMedia[0].id;
     else if (url.pathname === '/rest/v1/prompt_chain_assignments') data = assignments;
     else if (url.pathname === '/rest/v1/prompt_chains') {
       const id = url.searchParams.get('id');
@@ -55,6 +68,26 @@ test('production service routes verify app signatures, user sessions, surface ac
         const surface = url.searchParams.get('surface');
         data = surface && surface !== `eq.${appResponse.surface}` ? [] : [appResponseSummary];
       }
+    }
+    else if (url.pathname === '/rest/v1/prompt_chain_caption_media') {
+      assert.equal(url.searchParams.get('chain_id'), `eq.${chainId}`);
+      data = [{draft:draftMedia[3]}];
+    }
+    else if (url.pathname === '/rest/v1/ai_generations' || url.pathname === '/rest/v1/caption_drafts') {
+      savedMediaReads++;
+      const rows = url.pathname.endsWith('/ai_generations') ? publishedMedia : draftMedia;
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? rows.length);
+      const columns = url.searchParams.get('select')?.split(',') ?? [];
+      if (url.pathname.endsWith('/ai_generations') && columns.some(column => ['prompt', 'model', 'user_id', '*'].includes(column))) {
+        response.statusCode = 403; data = { code: '42501', message: 'Private generation columns are not selectable' };
+      } else data = rows.slice(offset, offset + limit);
+    }
+    else if (url.pathname.startsWith('/storage/v1/object/sign/caption-images/')) {
+      savedImageSigns++;
+      assert.equal(body.expiresIn, 3600);
+      if (missingSavedImages) { response.statusCode = 404; data = { statusCode: '404', error: 'not_found', message: 'Object not found' }; }
+      else data = { signedURL: `${url.pathname.slice('/storage/v1'.length)}?token=fixture-signed-image` };
     }
     else if (url.pathname === '/rest/v1/rpc/assign_prompt_chain') {
       const current = assignments.find(item => item.surface === body.p_surface)!;
@@ -132,6 +165,20 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.deepEqual(startedRun.run.prompt_chain_run_steps, []);
     assert.doesNotMatch(JSON.stringify(startedRun), /fixture-provider-key|encrypted_api_key/);
 
+    // Shared caption-media generation/publishing still requires both the flag and same origin.
+    const generateMedia=(signedIn=true)=>{const form=new FormData();form.set('chain_id',textChainId);return fetch(base+'/api/media/generate',{method:'POST',headers:{Origin:base,...(signedIn?{Cookie:cookie}:{})},body:form});};
+    assert.equal((await generateMedia(false)).status,401);
+    studioAccess=false;assert.equal((await generateMedia()).status,403);studioAccess=true;
+    assert.equal((await generateMedia()).status,400,'a caption-media request requires a photo before calling providers');
+    const publishMedia=(value:unknown,signedIn=true,origin=base)=>fetch(base+'/api/media/publish',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...(signedIn?{Cookie:cookie}:{})},body:JSON.stringify(value)});
+    const publication={draftId:draftMedia[0].id,index:0};
+    assert.equal((await publishMedia(publication,false)).status,401);
+    studioAccess=false;assert.equal((await publishMedia(publication)).status,403);studioAccess=true;
+    assert.equal((await publishMedia(publication,true,'https://other.example.org')).status,403);
+    for(const invalid of [null,[],{draftId:'bad',index:0},{...publication,index:9}]) assert.equal((await publishMedia(invalid)).status,400);
+    const publishedResponse=await publishMedia(publication);assert.equal(publishedResponse.status,200);assert.equal((await publishedResponse.json()).id,publishedMedia[0].id);
+    assert.equal((await fetch(base+'/api/saved-images')).status,401);
+    studioAccess=false;assert.equal((await fetch(base+'/api/saved-images',{headers:{Cookie:cookie}})).status,403);studioAccess=true;
     const responseDetailPath = `/api/responses/${appResponse.id}`;
     for (const responsePath of ['/api/responses', responseDetailPath]) {
       assert.equal((await fetch(base + responsePath)).status, 401);
@@ -146,6 +193,55 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.equal(responseDetail.status, 200); assert.match(responseDetail.headers.get('cache-control')!, /private, no-store/);
     assert.deepEqual((await responseDetail.json()).run.steps, appResponse.steps);
     assert.equal((await fetch(base + `/api/responses/${crypto.randomUUID()}`, { headers: { Cookie: cookie } })).status, 404);
+
+    // Saved source photos/captions are separate from text-only response snapshots.
+    assert.equal((await fetch(base + '/api/media')).status, 401);
+    studioAccess = false; assert.equal((await fetch(base + '/api/media?kind=drafts', { headers: { Cookie: cookie } })).status, 403); studioAccess = true;
+    assert.equal(savedMediaReads, 0); assert.equal(savedImageSigns, 0, 'private images must not be signed before checking the superadmin flag');
+    for (const query of ['kind=other', 'offset=-1', 'offset=1.5', 'kind=drafts&kind=published']) {
+      assert.equal((await fetch(base + `/api/media?${query}`, { headers: { Cookie: cookie } })).status, 400);
+    }
+    assert.equal(savedMediaReads, 0); assert.equal(savedImageSigns, 0, 'invalid filters must fail before reading private media');
+
+    const publishedPage = await fetch(base + '/api/media?kind=published&offset=0', { headers: { Cookie: cookie } });
+    assert.equal(publishedPage.status, 200); assert.match(publishedPage.headers.get('cache-control')!, /private, no-store/);
+    const published = await publishedPage.json();
+    assert.equal(published.items.length, 12); assert.equal(published.hasMore, true);
+    assert.equal(published.items[0].caption, publishedMedia[0].caption);
+    assert.equal(published.items[0].prompt, ''); assert.equal(published.items[0].model, '');
+    assert.match(published.items[0].image_url, /fixture-signed-image/); assert.equal(published.items[0].image_unavailable, false);
+    assert.equal('image_path' in published.items[0], false); assert.equal('user_id' in published.items[0], false);
+    const lastPublished = await fetch(base + '/api/media?kind=published&offset=24', { headers: { Cookie: cookie } });
+    const publishedTail = await lastPublished.json(); assert.equal(lastPublished.status, 200);
+    assert.equal(publishedTail.items.length, 1); assert.equal(publishedTail.hasMore, false); assert.equal(publishedTail.items[0].caption, publishedMedia[24].caption);
+
+    const draftPage = await fetch(base + '/api/media?kind=drafts&offset=0', { headers: { Cookie: cookie } });
+    assert.equal(draftPage.status, 200); assert.match(draftPage.headers.get('cache-control')!, /private, no-store/);
+    const drafts = await draftPage.json();
+    assert.equal(drafts.items.length, 12); assert.equal(drafts.hasMore, true);
+    assert.deepEqual(drafts.items[0].captions, draftMedia[0].captions); assert.equal(drafts.items[0].caption, null);
+    assert.match(drafts.items[0].image_url, /fixture-signed-image/);
+    assert.equal('image_path' in drafts.items[0], false); assert.equal('user_id' in drafts.items[0], false);
+    const lastDrafts = await fetch(base + '/api/media?kind=drafts&offset=24', { headers: { Cookie: cookie } });
+    const draftTail = await lastDrafts.json(); assert.equal(lastDrafts.status, 200);
+    assert.equal(draftTail.items.length, 1); assert.equal(draftTail.hasMore, false); assert.deepEqual(draftTail.items[0].captions, draftMedia[24].captions);
+
+    const filteredMedia = await fetch(base + `/api/media?kind=drafts&chain=${chainId}`, {headers:{Cookie:cookie}});
+    assert.equal(filteredMedia.status,200);
+    const filteredBody=await filteredMedia.json();
+    assert.equal(filteredBody.items.length,1);assert.equal(filteredBody.items[0].id,draftMedia[3].id);
+    assert.equal(filteredBody.hasMore,false);
+
+    missingSavedImages = true;
+    for (const kind of ['published', 'drafts']) {
+      const unavailablePage = await fetch(base + `/api/media?kind=${kind}&offset=24`, { headers: { Cookie: cookie } });
+      assert.equal(unavailablePage.status, 200);
+      const unavailable = await unavailablePage.json(); const item = unavailable.items[0];
+      assert.equal(item.image_url, null); assert.equal(item.image_unavailable, true);
+      if (kind === 'published') assert.equal(item.caption, publishedMedia[24].caption);
+      else assert.deepEqual(item.captions, draftMedia[24].captions);
+    }
+    assert.ok(savedImageSigns > 0);
   } finally {
     if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); }
     await new Promise<void>((resolve, reject) => mock.close(error => error ? reject(error) : resolve()));

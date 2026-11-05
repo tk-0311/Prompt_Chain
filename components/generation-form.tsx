@@ -2,6 +2,8 @@
 
 /* eslint-disable @next/next/no-img-element -- The selected file preview uses a temporary browser object URL. */
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import SavedImagePicker from './saved-image-picker';
+import type { SavedImage } from '@/lib/storage/saved-images';
 import type { Step } from '@/lib/domain';
 import type { CatalogModel } from '@/lib/models';
 import { runInputProblem, runModelProblem } from '@/lib/run-input';
@@ -11,6 +13,7 @@ type Props = {
   models: CatalogModel[];
   chainId: string | null;
   disabledReason?: string;
+  progressLabel?: string;
   busy: boolean;
   stepIndex: number;
   onGenerate: (form: FormData) => void | Promise<void>;
@@ -18,10 +21,12 @@ type Props = {
 type Selection = { file: File; preview: string };
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 
-export default function GenerationForm({ steps, models, chainId, disabledReason, busy, stepIndex, onGenerate }: Props) {
+export default function GenerationForm({ steps, models, chainId, disabledReason, progressLabel, busy, stepIndex, onGenerate }: Props) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
+  const [savedImage,setSavedImage]=useState<SavedImage|null>(null);
+  const [showSaved,setShowSaved]=useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [fileError, setFileError] = useState('');
   const [submitError, setSubmitError] = useState('');
@@ -29,7 +34,7 @@ export default function GenerationForm({ steps, models, chainId, disabledReason,
   const active = steps.filter(step => step.enabled !== false);
   const needsImage = active.some(step => step.include_image);
   const locked = busy || pending;
-  const inputProblem = runInputProblem(steps, !!selection);
+  const inputProblem = runInputProblem(steps, !!selection || !!savedImage);
   const modelProblem = runModelProblem(steps, models);
   const reason = disabledReason || (!chainId ? 'Save this chain before generating.' : '') || fileError || modelProblem || inputProblem;
 
@@ -41,6 +46,7 @@ export default function GenerationForm({ steps, models, chainId, disabledReason,
   function clearFile() {
     if (locked) return;
     setSelection(null);
+    setSavedImage(null);
     setFileError('');
     setSubmitError('');
     if (input.current) input.current.value = '';
@@ -57,6 +63,7 @@ export default function GenerationForm({ steps, models, chainId, disabledReason,
       return;
     }
     setFileError('');
+    setSavedImage(null);
     setSelection({ file, preview: URL.createObjectURL(file) });
   }
 
@@ -70,6 +77,7 @@ export default function GenerationForm({ steps, models, chainId, disabledReason,
       return;
     }
     if (selection) form.set('image', selection.file);
+    else if(savedImage) form.set('savedImageId',savedImage.id);
     submitting.current = true;
     setPending(true);
     setSubmitError('');
@@ -97,14 +105,16 @@ export default function GenerationForm({ steps, models, chainId, disabledReason,
       }
       chooseFile(event.dataTransfer.files[0] ?? null);
     }}>
-      {selection ? <><img src={selection.preview} alt="Selected source image preview" /><span>{selection.file.name}</span></> : <><span className="upload-icon" aria-hidden="true">↥</span><b>Drop an image or browse</b><span>PNG, JPEG, WebP · up to 3 MB</span></>}
+      {selection || savedImage ? <><img src={selection?.preview ?? savedImage?.previewUrl} alt="Selected source image preview" /><span>{selection?.file.name ?? 'Saved image'}</span></> : <><span className="upload-icon" aria-hidden="true">↥</span><b>Drop an image or browse</b><span>PNG, JPEG, WebP · up to 3 MB</span></>}
       <input ref={input} id={`${id}-image`} type="file" accept="image/png,image/jpeg,image/webp" disabled={locked} aria-label="Source image" aria-describedby={`${id}-image-help`} onChange={event => chooseFile(event.target.files?.[0] ?? null)} />
     </label>
-    {(selection || fileError) && <button className="text-button generation-remove-image" type="button" disabled={locked} onClick={clearFile}>{selection ? 'Remove source image ×' : 'Clear image error ×'}</button>}
+    {(selection || savedImage || fileError) && <button className="text-button generation-remove-image" type="button" disabled={locked} onClick={clearFile}>{selection || savedImage ? 'Remove source image ×' : 'Clear image error ×'}</button>}
+    <button className="secondary small" type="button" disabled={locked} onClick={()=>setShowSaved(value=>!value)}>{showSaved?'Hide saved images':'Choose a saved image'}</button>
+    {showSaved&&<SavedImagePicker selectedId={savedImage?.id} disabled={locked} onSelect={image=>{setSavedImage(image);setSelection(null);setFileError('');setSubmitError('');setShowSaved(false);if(input.current)input.current.value='';}}/>}
     <p className="generation-field-help" id={`${id}-image-help`}>{needsImage ? 'The enabled steps that request the original image will receive this file.' : 'No enabled step uses a source image. Leave this empty, or edit the chain to enable image input.'}</p>
     {fileError && <p className="error generation-form-error" role="alert">{fileError}</p>}
     {submitError && <p className="error generation-form-error" role="alert">{submitError}</p>}
-    <button className="primary full generation-submit" type="submit" disabled={locked || !!reason} aria-describedby={`${id}-status`}>{locked ? <><span className="spinner" />Generating{busy && active.length ? ` step ${Math.min(Math.max(stepIndex, 0) + 1, active.length)} of ${active.length}` : ''}…</> : <>Generate media <span aria-hidden="true">▶</span></>}</button>
+    <button className="primary full generation-submit" type="submit" disabled={locked || !!reason} aria-describedby={`${id}-status`}>{locked ? <><span className="spinner" />{progressLabel ?? 'Generating'}{!progressLabel && busy && active.length ? ` step ${Math.min(Math.max(stepIndex, 0) + 1, active.length)} of ${active.length}` : ''}…</> : <>Generate media <span aria-hidden="true">▶</span></>}</button>
     <p className={`generation-form-status${reason && !locked ? ' generation-form-blocked' : ''}`} id={`${id}-status`} role="status">{locked ? 'Each completed response will appear in the results.' : reason || 'Ready to generate. Each step passes its result to the next.'}</p>
   </form>;
 }

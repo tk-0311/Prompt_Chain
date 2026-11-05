@@ -1,7 +1,7 @@
 import { uuidPattern } from './domain';
 import type { ChainResponseStep } from './chain-responses';
 
-export type AppResponseSurface = 'admin_panel' | 'humor_project';
+export type AppResponseSurface = 'admin_panel' | 'humor_project' | 'prompt_studio';
 export type AppResponseSummary = {
   id: string;
   surface: AppResponseSurface;
@@ -27,8 +27,8 @@ export function parseAppResponseQuery(params: URLSearchParams): { offset: number
     throw new Error('Invalid response history page.');
   }
   const surface = params.get('surface');
-  if (surface !== null && surface !== 'admin_panel' && surface !== 'humor_project') {
-    throw new Error('Choose Admin Panel or Humor Project, or omit the application filter.');
+  if (surface !== null && surface !== 'admin_panel' && surface !== 'humor_project' && surface !== 'prompt_studio') {
+    throw new Error('Choose a valid application filter, or omit it.');
   }
   if (params.has('chain')) {
     if (!uuidPattern.test(params.get('chain') ?? '')) throw new Error('Invalid chain.');
