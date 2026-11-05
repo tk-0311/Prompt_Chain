@@ -14,6 +14,7 @@ test('production service routes verify app signatures, user sessions, surface ac
   const alternativeId = crypto.randomUUID(); const alternativeStepId = crypto.randomUUID();
   const textChainId = crypto.randomUUID(); const imageChainId = crypto.randomUUID();
   let nativeRunInserts = 0; let appResponseReads = 0;
+  let publicationError: string | null = null; let publicationCalls = 0;
   let draftWrites = 0; let draftMutationError: string | null = null;
   const deletedDrafts = new Set<string>(); const savedPhotoId = crypto.randomUUID();
   let savedMediaReads = 0; let savedImageSigns = 0; let missingSavedImages = false;
@@ -41,7 +42,10 @@ test('production service routes verify app signatures, user sessions, surface ac
     let data: unknown = {};
     if (url.pathname === '/auth/v1/user') { authCalls++; if (request.headers.authorization === 'Bearer invalid') { response.statusCode = 401; data = { message: 'Invalid JWT' }; } else data = { id: userId, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() }; }
     else if (url.pathname === '/rest/v1/profiles') data = { role, is_superadmin: studioAccess ?? role === 'admin' };
-    else if (url.pathname === '/rest/v1/rpc/publish_caption_choice') data = publishedMedia[0].id;
+    else if (url.pathname === '/rest/v1/rpc/studio_publish_caption_draft') {
+      publicationCalls++; assert.equal(body.p_draft_id,draftMedia[0].id); assert.equal(body.p_choice_index,0); assert.equal(body.p_expected_revision,1);
+      if(publicationError){response.statusCode=400;data={code:publicationError,message:'Private publication failure'};}else data=publishedMedia[0].id;
+    }
     else if (url.pathname === '/rest/v1/rpc/get_saved_image') data = { id: savedPhotoId, bucket: 'caption-images', name: `${userId}/draft-0.png`, size: 12, mime: 'image/png', updatedAt: '2026-11-05T12:00:00Z', owned: true };
     else if (url.pathname.startsWith('/storage/v1/object/caption-images/')) {
       response.setHeader('Content-Type','image/png'); response.end(Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0])); return;
@@ -189,11 +193,16 @@ test('production service routes verify app signatures, user sessions, surface ac
     studioAccess=false;assert.equal((await generateMedia()).status,403);studioAccess=true;
     assert.equal((await generateMedia()).status,400,'a caption-media request requires a photo before calling providers');
     const publishMedia=(value:unknown,signedIn=true,origin=base)=>fetch(base+'/api/media/publish',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...(signedIn?{Cookie:cookie}:{})},body:JSON.stringify(value)});
-    const publication={draftId:draftMedia[0].id,index:0};
+    const publication={draftId:draftMedia[0].id,index:0,revision:1};
     assert.equal((await publishMedia(publication,false)).status,401);
     studioAccess=false;assert.equal((await publishMedia(publication)).status,403);studioAccess=true;
     assert.equal((await publishMedia(publication,true,'https://other.example.org')).status,403);
     for(const invalid of [null,[],{draftId:'bad',index:0},{...publication,index:9}]) assert.equal((await publishMedia(invalid)).status,400);
+    for(const invalid of [{draftId:publication.draftId,index:0},{...publication,revision:'1'},{...publication,revision:0},{...publication,user_id:userId},{...publication,index:1.5}]) assert.equal((await publishMedia(invalid)).status,400);
+    assert.equal(publicationCalls,0,'unauthorized or malformed requests must never reach the publishing RPC');
+    for(const [code,status] of [['40001',409],['P0002',404],['22023',400],['42501',403]] as const){publicationError=code;const failure=await publishMedia(publication);assert.equal(failure.status,status);assert.doesNotMatch(JSON.stringify(await failure.json()),/Private publication/);}
+    publicationError=null;
+    role='user';studioAccess=true; // Flag-only superadmins can publish through Studio.
     const publishedResponse=await publishMedia(publication);assert.equal(publishedResponse.status,200);assert.equal((await publishedResponse.json()).id,publishedMedia[0].id);
     assert.equal((await fetch(base+'/api/saved-images')).status,401);
     studioAccess=false;assert.equal((await fetch(base+'/api/saved-images',{headers:{Cookie:cookie}})).status,403);studioAccess=true;

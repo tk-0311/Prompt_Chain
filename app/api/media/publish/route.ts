@@ -1,11 +1,22 @@
-import { requireSuperadmin,checkOrigin,readJson,HttpError,json,errorResponse } from '@/lib/server';
-import { uuidPattern } from '@/lib/domain';
-export async function POST(request:Request){
-  try{
-    checkOrigin(request);const {client}=await requireSuperadmin();const body=await readJson(request);
-    if(!body||typeof body!=='object'||Array.isArray(body)||typeof body.draftId!=='string'||!uuidPattern.test(body.draftId)||!Number.isInteger(body.index)||body.index<0||body.index>8)throw new HttpError(400,'Choose one of the saved captions.');
-    const {data,error}=await client.rpc('publish_caption_choice',{draft_id:body.draftId,choice_index:body.index});
-    if(error||!data)throw new HttpError(400,'This caption could not be published. Only the draft owner can publish it.');
-    return json({id:data});
-  }catch(error){return errorResponse(error);}
+import { requireSuperadmin, checkOrigin, readJson, HttpError, json, errorResponse } from '@/lib/server';
+import { parseDraftPublication } from '@/lib/draft-publication';
+
+export async function POST(request: Request) {
+  try {
+    checkOrigin(request);
+    const { client } = await requireSuperadmin();
+    let selection;
+    try { selection = parseDraftPublication(await readJson(request)); }
+    catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(400, error instanceof Error ? error.message : 'Choose a saved caption.'); }
+    const { data, error } = await client.rpc('studio_publish_caption_draft', {
+      p_draft_id: selection.draftId, p_choice_index: selection.index, p_expected_revision: selection.revision,
+    });
+    if (error || !data) {
+      if (error?.code === '40001') throw new HttpError(409, 'This draft changed or has another published selection. Close this dialog and refresh the drafts before publishing.');
+      if (error?.code === 'P0002') throw new HttpError(404, 'This draft is no longer available.');
+      if (error?.code === '42501') throw new HttpError(403, 'Superadmin access is required to publish drafts.');
+      throw new HttpError(400, 'Could not publish this caption. Check the selected option and draft photo.');
+    }
+    return json({ id: data });
+  } catch (error) { return errorResponse(error); }
 }
