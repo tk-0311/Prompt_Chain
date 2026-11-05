@@ -6,4 +6,5 @@ export type StudioCaptionResult = {
   draft: CaptionMediaItem;
   responses: Output[];
   publishedId?: string;
+  publishedUrl?: string | null;
 };

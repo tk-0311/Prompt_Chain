@@ -90,7 +90,7 @@ export default function Studio({email}:{email:string}) {
   }
   async function publishCaption(index:number) {
     if(!captionResult||publishing)return;setPublishing(true);setError('');
-    try{const data=await api<{id:string}>('/api/media/publish',post({draftId:captionResult.draft.id,index,revision:captionResult.draft.revision}));setCaptionResult(old=>old?{...old,publishedId:data.id}:old);setNotice('Caption published in the shared media library.');}
+    try{const data=await api<{id:string;url:string|null}>('/api/media/publish',post({draftId:captionResult.draft.id,index,revision:captionResult.draft.revision}));setCaptionResult(old=>old?{...old,publishedId:data.id,publishedUrl:data.url}:old);setNotice('Published to HumorProject Personal.');}
     catch(error){setError(error instanceof Error?error.message:'Could not publish this caption.');}finally{setPublishing(false);}
   }
   async function removeChain() {if(!draft?.id)return;setDeleteBusy(true);try{await api(`/api/chains/${draft.id}`,{method:'DELETE'});await loadChains();setDraft(null);setDirty(false);setDeleting(false);setNotice('Chain deleted. Its generated media is kept in the library.');}catch(e){setError(e instanceof Error?e.message:'Could not delete.');setDeleting(false);}finally{setDeleteBusy(false);}}

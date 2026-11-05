@@ -1,5 +1,6 @@
 import { requireSuperadmin, checkOrigin, readJson, HttpError, json, errorResponse } from '@/lib/server';
 import { parseDraftPublication } from '@/lib/draft-publication';
+import { humorProjectCaptionUrl } from '@/lib/humor-project';
 
 export async function POST(request: Request) {
   try {
@@ -17,6 +18,6 @@ export async function POST(request: Request) {
       if (error?.code === '42501') throw new HttpError(403, 'Superadmin access is required to publish drafts.');
       throw new HttpError(400, 'Could not publish this caption. Check the selected option and draft photo.');
     }
-    return json({ id: data });
+    return json({ id: data, destination: 'humor_project_personal', url: humorProjectCaptionUrl(data, request.url, process.env.HUMOR_PROJECT_URL) });
   } catch (error) { return errorResponse(error); }
 }

@@ -52,8 +52,17 @@ do $$ declare saved uuid; begin
 end; $$;
 reset role;
 set local role anon;
-do $$ begin
+do $$ declare visible record; begin
+  -- Exactly the columns used by HumorProject Personal's public CaptionFeed.
+  select id,situation,caption,style,created_at,image_path into visible from public.ai_generations
+    where id=current_setting('publish_test.post')::uuid;
+  if not found or visible.caption<>current_setting('publish_test.marker')||' option 4' then
+    raise exception 'Studio publication is missing from the Personal public feed';
+  end if;
+  if not exists(select 1 from storage.objects where bucket_id='caption-images' and name=visible.image_path) then
+    raise exception 'The published photo is unavailable to Personal visitors';
+  end if;
   begin perform public.studio_publish_caption_draft(gen_random_uuid(),0,1); raise exception 'Anonymous publication allowed'; exception when insufficient_privilege then null; end;
 end; $$;
 rollback;
-select 'PASS: superadmin publication, creator preservation, three/nine-option styles, stale/missing/invalid denial, duplicate-safe retries and legacy owner compatibility' as result;
+select 'PASS: superadmin publication, creator preservation, three/nine-option styles, stale/missing/invalid denial, duplicate-safe retries legacy owner compatibility and HumorProject Personal public-feed visibility' as result;

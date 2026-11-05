@@ -203,7 +203,7 @@ test('production service routes verify app signatures, user sessions, surface ac
     for(const [code,status] of [['40001',409],['P0002',404],['22023',400],['42501',403]] as const){publicationError=code;const failure=await publishMedia(publication);assert.equal(failure.status,status);assert.doesNotMatch(JSON.stringify(await failure.json()),/Private publication/);}
     publicationError=null;
     role='user';studioAccess=true; // Flag-only superadmins can publish through Studio.
-    const publishedResponse=await publishMedia(publication);assert.equal(publishedResponse.status,200);assert.equal((await publishedResponse.json()).id,publishedMedia[0].id);
+    const publishedResponse=await publishMedia(publication);assert.equal(publishedResponse.status,200);const publicationResult=await publishedResponse.json();assert.equal(publicationResult.id,publishedMedia[0].id);assert.equal(publicationResult.destination,'humor_project_personal');assert.equal(publicationResult.url,`http://localhost:3000/captions/${publishedMedia[0].id}`);
     assert.equal((await fetch(base+'/api/saved-images')).status,401);
     studioAccess=false;assert.equal((await fetch(base+'/api/saved-images',{headers:{Cookie:cookie}})).status,403);studioAccess=true;
     const responseDetailPath = `/api/responses/${appResponse.id}`;
