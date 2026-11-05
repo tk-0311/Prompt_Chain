@@ -43,7 +43,7 @@ test('published items preserve captions without disclosing paths, ownership or p
   });
   assert.deepEqual(item, {
     id: row.id, kind: 'published', prompt: '', model: '', style: row.style, created_at: row.created_at,
-    caption: row.caption, captions: [], published_generation_id: null, selected_index: null,
+    caption: row.caption, captions: [], published_generation_id: null, selected_index: null, revision: null,
     image_url: 'https://media.example/signed-photo', image_unavailable: false,
   });
   assert.doesNotMatch(JSON.stringify(item), /private-|image_path|user_id|situation/);

@@ -14,6 +14,8 @@ test('production service routes verify app signatures, user sessions, surface ac
   const alternativeId = crypto.randomUUID(); const alternativeStepId = crypto.randomUUID();
   const textChainId = crypto.randomUUID(); const imageChainId = crypto.randomUUID();
   let nativeRunInserts = 0; let appResponseReads = 0;
+  let draftWrites = 0; let draftMutationError: string | null = null;
+  const deletedDrafts = new Set<string>(); const savedPhotoId = crypto.randomUUID();
   let savedMediaReads = 0; let savedImageSigns = 0; let missingSavedImages = false;
   const nativeRuns = new Map<string, Record<string, unknown>>();
   const appResponseSummary = { id: crypto.randomUUID(), surface: 'admin_panel', status: 'completed', step_count: 1, duration_ms: 42, failure_phase: null, created_at: '2026-11-04T12:00:00Z' };
@@ -27,7 +29,7 @@ test('production service routes verify app signatures, user sessions, surface ac
     id: crypto.randomUUID(), prompt: 'Caption chain: Describe → Captions',
     captions: [`Draft ${index + 1}: a keyboard manager.`, `Draft ${index + 1}: on a paws break.`, `Draft ${index + 1}: nine lives, one deadline.`],
     style: 'dry', model: 'gemini-3.6-flash', created_at: new Date(Date.UTC(2026, 10, 5, 11, 0, 60 - index)).toISOString(),
-    image_path: `${userId}/draft-${index}.png`, published_generation_id: null, selected_index: null, user_id: userId,
+    image_path: `${userId}/draft-${index}.png`, published_generation_id: null, selected_index: null, user_id: userId, edit_revision: 1,
   }));
   const assignments = ['admin_panel', 'humor_project'].map(surface => ({ surface, chain_id: chainId, updated_at: '2026-11-04T23:37:32.123456+00:00' }));
   const chain = { id: chainId, revision: 1, name: 'Fixture captions', description: '', surface: 'humor_project', steps: [{ id: stepId, position: 0, title: 'Describe', prompt: 'Describe the image.', model_id: modelId, model: 'gemini-3.6-flash', include_image: true, output_type: 'text', enabled: true }] };
@@ -40,6 +42,21 @@ test('production service routes verify app signatures, user sessions, surface ac
     if (url.pathname === '/auth/v1/user') { authCalls++; if (request.headers.authorization === 'Bearer invalid') { response.statusCode = 401; data = { message: 'Invalid JWT' }; } else data = { id: userId, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() }; }
     else if (url.pathname === '/rest/v1/profiles') data = { role, is_superadmin: studioAccess ?? role === 'admin' };
     else if (url.pathname === '/rest/v1/rpc/publish_caption_choice') data = publishedMedia[0].id;
+    else if (url.pathname === '/rest/v1/rpc/get_saved_image') data = { id: savedPhotoId, bucket: 'caption-images', name: `${userId}/draft-0.png`, size: 12, mime: 'image/png', updatedAt: '2026-11-05T12:00:00Z', owned: true };
+    else if (url.pathname.startsWith('/storage/v1/object/caption-images/')) {
+      response.setHeader('Content-Type','image/png'); response.end(Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0])); return;
+    }
+    else if (url.pathname === '/rest/v1/rpc/save_caption_draft') {
+      draftWrites++; Object.assign(draftMedia[0],{captions:body.p_captions,prompt:body.p_prompt,model:body.p_model,style:body.p_style,image_path:body.p_image_path}); data=draftMedia[0].id;
+    }
+    else if (['/rest/v1/rpc/studio_update_caption_draft','/rest/v1/rpc/studio_delete_caption_draft'].includes(url.pathname)) {
+      draftWrites++; const row=draftMedia.find(row=>row.id===body.p_draft_id&&!deletedDrafts.has(row.id));
+      const issue=draftMutationError ?? (row&&row.edit_revision!==body.p_expected_revision?'40001':null);
+      if(issue) {response.statusCode=400;data={code:issue,message:'Private database failure must never reach the caller.'};}
+      else if(url.pathname.endsWith('studio_update_caption_draft')) {
+        if(row)Object.assign(row,{captions:body.p_captions,prompt:body.p_prompt,model:body.p_model,style:body.p_style,image_path:body.p_image_path??row.image_path,edit_revision:row.edit_revision+1}); data=row?.id??null;
+      } else {data=!!row;if(row)deletedDrafts.add(row.id);}
+    }
     else if (url.pathname === '/rest/v1/prompt_chain_assignments') data = assignments;
     else if (url.pathname === '/rest/v1/prompt_chains') {
       const id = url.searchParams.get('id');
@@ -81,7 +98,8 @@ test('production service routes verify app signatures, user sessions, surface ac
       const columns = url.searchParams.get('select')?.split(',') ?? [];
       if (url.pathname.endsWith('/ai_generations') && columns.some(column => ['prompt', 'model', 'user_id', '*'].includes(column))) {
         response.statusCode = 403; data = { code: '42501', message: 'Private generation columns are not selectable' };
-      } else data = rows.slice(offset, offset + limit);
+      } else if (url.searchParams.has('id')) data = rows.find(row => `eq.${row.id}` === url.searchParams.get('id') && !deletedDrafts.has(row.id)) ?? null;
+      else data = rows.filter(row => !deletedDrafts.has(row.id)).slice(offset, offset + limit);
     }
     else if (url.pathname.startsWith('/storage/v1/object/sign/caption-images/')) {
       savedImageSigns++;
@@ -242,6 +260,53 @@ test('production service routes verify app signatures, user sessions, surface ac
       else assert.deepEqual(item.captions, draftMedia[24].captions);
     }
     assert.ok(savedImageSigns > 0);
+
+    // Draft CRUD is guarded by the flag, independent of the legacy admin role.
+    role='user';studioAccess=true;missingSavedImages=false;
+    const readsBeforeDrafts=modelReads;
+    const draftPath=`/api/drafts/${draftMedia[0].id}`;
+    const draftForm=(revision?:number)=>{const value=new FormData();value.set('captions',JSON.stringify([' One. ','Two.','Three.']));value.set('style','dry');value.set('prompt',' Draft description. ');value.set('model',' Manual ');if(revision!==undefined)value.set('revision',String(revision));return value;};
+    const writeDraft=(path:string,method:string,value:FormData|unknown,signedIn=true,origin=base)=>fetch(base+path,{method,headers:{Origin:origin,...(signedIn?{Cookie:cookie}:{}),...(value instanceof FormData?{}:{'Content-Type':'application/json'})},body:value instanceof FormData?value:JSON.stringify(value)});
+    assert.equal((await fetch(base+draftPath)).status,401);
+    assert.equal((await writeDraft('/api/drafts','POST',draftForm(),false)).status,401);
+    for(const method of ['PUT','DELETE']) assert.equal((await writeDraft(draftPath,method,method==='PUT'?draftForm(1):{revision:1},false)).status,401);
+    studioAccess=false;
+    assert.equal((await fetch(base+draftPath,{headers:{Cookie:cookie}})).status,403);
+    assert.equal((await writeDraft('/api/drafts','POST',draftForm())).status,403);
+    for(const method of ['PUT','DELETE']) assert.equal((await writeDraft(draftPath,method,method==='PUT'?draftForm(1):{revision:1})).status,403);
+    studioAccess=true;
+    assert.equal((await writeDraft('/api/drafts','POST',draftForm(),true,'https://other.example')).status,403);
+    for(const method of ['PUT','DELETE']) assert.equal((await writeDraft(draftPath,method,method==='PUT'?draftForm(1):{revision:1},true,'https://other.example')).status,403);
+    assert.equal(draftWrites,0);
+    const unknown=formWithProtectedField();
+    function formWithProtectedField(){const value=draftForm();value.set('user_id',crypto.randomUUID());return value;}
+    assert.equal((await writeDraft('/api/drafts','POST',unknown)).status,400);
+    assert.equal((await writeDraft('/api/drafts','POST',draftForm())).status,400,'creation requires a photo');
+    const malformed=draftForm();malformed.set('captions','{');assert.equal((await writeDraft('/api/drafts','POST',malformed)).status,400);
+    assert.equal((await writeDraft(draftPath,'PUT',draftForm())).status,400,'editing requires a revision');
+    for(const invalid of [null,[],{}, {revision:'1'}, {revision:0}, {revision:1,user_id:userId}]) assert.equal((await writeDraft(draftPath,'DELETE',invalid)).status,400);
+    const create=draftForm();create.set('savedImageId',savedPhotoId);
+    const created=await writeDraft('/api/drafts','POST',create);assert.equal(created.status,201,JSON.stringify(await created.clone().json()));
+    const createdItem=(await created.json()).item;assert.equal(createdItem.id,draftMedia[0].id);assert.equal(createdItem.revision,1);assert.deepEqual(createdItem.captions,['One.','Two.','Three.']);
+    assert.equal(createdItem.prompt,'Draft description.');assert.equal('image_path' in createdItem,false);
+    const repeat=draftForm();repeat.set('savedImageId',savedPhotoId);
+    assert.equal((await (await writeDraft('/api/drafts','POST',repeat)).json()).item.id,createdItem.id);
+    const detail=await fetch(base+draftPath,{headers:{Cookie:cookie}});assert.equal(detail.status,200);assert.equal((await detail.json()).item.revision,1);
+    assert.equal((await fetch(base+'/api/drafts/not-an-id',{headers:{Cookie:cookie}})).status,400);
+    assert.equal((await fetch(base+`/api/drafts/${crypto.randomUUID()}`,{headers:{Cookie:cookie}})).status,404);
+    const edit=draftForm(1);edit.set('captions',JSON.stringify(['Changed.','Two.','Three.']));
+    const updated=await writeDraft(draftPath,'PUT',edit);assert.equal(updated.status,200);
+    const updatedItem=(await updated.json()).item;assert.equal(updatedItem.revision,2);assert.equal(updatedItem.captions[0],'Changed.');assert.equal(draftMedia[0].image_path,`${userId}/draft-0.png`);
+    const writesAfterEdit=draftWrites;
+    assert.equal((await writeDraft(draftPath,'PUT',draftForm(1))).status,409);assert.equal(draftWrites,writesAfterEdit,'stale edits stop before mutation');
+    for(const code of ['40001','23505']) {draftMutationError=code;const failure=await writeDraft(draftPath,'PUT',draftForm(2));assert.equal(failure.status,409);assert.doesNotMatch(JSON.stringify(await failure.json()),/Private database/);}
+    draftMutationError=null;
+    assert.equal((await writeDraft(draftPath,'DELETE',{revision:1})).status,409);
+    const removed=await writeDraft(draftPath,'DELETE',{revision:2});assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{deleted:true});
+    assert.equal((await fetch(base+draftPath,{headers:{Cookie:cookie}})).status,404);
+    assert.equal((await writeDraft(draftPath,'DELETE',{revision:2})).status,404);
+    assert.equal(modelReads,readsBeforeDrafts,'manual CRUD must not call the model catalog or a provider');
+
   } finally {
     if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); }
     await new Promise<void>((resolve, reject) => mock.close(error => error ? reject(error) : resolve()));

@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { CaptionMediaItem } from '@/lib/caption-media';
 import { captionStyleAt,CAPTION_STYLE_LABELS } from '@/lib/caption-choices';
 import SavedImagePicker from './saved-image-picker';
+import DraftEditor from './draft-editor';
+import DraftDeleteDialog from './draft-delete-dialog';
 import { CopyTextButton } from './run-card';
 
 type Kind = CaptionMediaItem['kind'];
@@ -34,7 +36,7 @@ function SourcePhoto({ item }: { item: CaptionMediaItem }) {
   </figure>;
 }
 
-function CaptionCard({ item }: { item: CaptionMediaItem }) {
+function CaptionCard({ item, onEdit, onDelete }: { item: CaptionMediaItem; onEdit: () => void; onDelete: () => void }) {
   const draft = item.kind === 'drafts';
   const publishedDraft = draft && !!item.published_generation_id;
   return <article className="caption-media-card" aria-label={`${draft ? 'Caption draft' : 'Published caption'} saved ${date(item.created_at)}`}>
@@ -47,12 +49,16 @@ function CaptionCard({ item }: { item: CaptionMediaItem }) {
         <p>{caption || 'This caption option is empty.'}</p>
       </li>)}</ol></div> : item.caption ? <div className="caption-media-caption"><div className="caption-media-caption-heading"><span className="section-label">CAPTION</span><CopyTextButton text={item.caption} label="saved caption" /></div><p>{item.caption}</p></div> : <p className="caption-media-empty-caption">No caption text was saved.</p>}
       {publishedDraft && <p className="caption-media-published-note"><span className="status completed">Published</span><span>Linked published caption <code>{item.published_generation_id}</code></span></p>}
+      {draft && <div className="actions caption-draft-actions"><button className="secondary small" disabled={!item.revision} onClick={onEdit}>Edit draft</button><button className="text-button danger-text" disabled={!item.revision} onClick={onDelete}>Delete draft</button></div>}
       {item.prompt.trim() && <details className="caption-media-prompt"><summary>Saved prompt or generation description</summary><pre>{item.prompt}</pre></details>}
     </div>
   </article>;
 }
 
 function MediaSection({ kind, hidden, chainId }: { kind: Kind; hidden: boolean; chainId?: string }) {
+  const [editor, setEditor] = useState<{ item: CaptionMediaItem | null } | null>(null);
+  const [deleting, setDeleting] = useState<CaptionMediaItem | null>(null);
+  const [message, setMessage] = useState('');
   const [items, setItems] = useState<CaptionMediaItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -77,7 +83,6 @@ function MediaSection({ kind, hidden, chainId }: { kind: Kind; hidden: boolean; 
   }, [kind, refreshVersion, chainId]);
 
   function refresh() {
-    if (loading) return;
     setLoading(true);
     setError('');
     setRefreshVersion(value => value + 1);
@@ -103,9 +108,12 @@ function MediaSection({ kind, hidden, chainId }: { kind: Kind; hidden: boolean; 
   }
 
   return <section className="caption-media-section" hidden={hidden} aria-labelledby={`caption-media-${kind}-heading`} aria-busy={loading}>
-    <header className="caption-media-section-heading"><div><h3 id={`caption-media-${kind}-heading`}>{sectionNames[kind]}</h3><p>{kind === 'published' ? 'Saved captions paired with their source photos.' : 'Saved caption options, including drafts that have been published.'}{items.length > 0 && <span> {items.length} shown</span>}</p></div><button type="button" className="secondary small" disabled={loading} onClick={refresh} aria-label={`Refresh ${sectionNames[kind].toLowerCase()}`}>{loading && !items.length ? 'Loading…' : '↻ Refresh'}</button></header>
+    <header className="caption-media-section-heading"><div><h3 id={`caption-media-${kind}-heading`}>{sectionNames[kind]}</h3><p>{kind === 'published' ? 'Saved captions paired with their source photos.' : 'Saved caption options, including drafts that have been published.'}{items.length > 0 && <span> {items.length} shown</span>}</p></div><div className="actions">{kind === 'drafts' && !chainId && <button type="button" className="primary small" onClick={() => { setMessage(''); setEditor({ item: null }); }}>Create draft</button>}<button type="button" className="secondary small" disabled={loading} onClick={refresh} aria-label={`Refresh ${sectionNames[kind].toLowerCase()}`}>{loading && !items.length ? 'Loading…' : '↻ Refresh'}</button></div></header>
+    {message && <p className="success" role="status">{message}</p>}
     {error && <p className="error caption-media-list-error" role="alert">{error} {items.length ? 'Try loading more again, or refresh this section.' : 'Use Refresh to try again.'}</p>}
-    {loading && !items.length ? <p className="awaiting" role="status"><span className="spinner" />Loading {sectionNames[kind].toLowerCase()}…</p> : items.length ? <div className="caption-media-grid">{items.map(item => <CaptionCard key={item.id} item={item} />)}</div> : !error && <div className="caption-media-empty"><span aria-hidden="true">▧</span><h4>{kind === 'published' ? 'No published captions yet.' : 'No caption drafts yet.'}</h4><p>{kind === 'published' ? 'Published captions and their source photos will appear here.' : 'Saved caption options and their source photos will appear here.'}</p></div>}
+    {loading && !items.length ? <p className="awaiting" role="status"><span className="spinner" />Loading {sectionNames[kind].toLowerCase()}…</p> : items.length ? <div className="caption-media-grid">{items.map(item => <CaptionCard key={item.id} item={item} onEdit={() => { setMessage(''); setEditor({ item }); }} onDelete={() => { setMessage(''); setDeleting(item); }} />)}</div> : !error && <div className="caption-media-empty"><span aria-hidden="true">▧</span><h4>{kind === 'published' ? 'No published captions yet.' : 'No caption drafts yet.'}</h4><p>{kind === 'published' ? 'Published captions and their source photos will appear here.' : 'Saved caption options and their source photos will appear here.'}</p></div>}
+    {editor && <DraftEditor item={editor.item} onCancel={() => setEditor(null)} onSaved={() => { setEditor(null); setMessage('Draft saved.'); refresh(); }} />}
+    {deleting && <DraftDeleteDialog item={deleting} onCancel={() => setDeleting(null)} onDeleted={() => { setDeleting(null); setMessage('Draft deleted.'); refresh(); }} />}
     {hasMore && <button type="button" className="secondary load-more" disabled={loading} onClick={more}>{loading ? 'Loading…' : `Load more ${sectionNames[kind].toLowerCase()} ↓`}</button>}
   </section>;
 }

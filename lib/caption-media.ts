@@ -12,6 +12,7 @@ export type CaptionMediaItem = {
   captions: string[];
   published_generation_id: string | null;
   selected_index: number | null;
+  revision: number | null;
   image_url: string | null;
   image_unavailable: boolean;
 };
@@ -26,6 +27,7 @@ export type CaptionMediaRecord = {
   captions?: string[] | null;
   published_generation_id?: string | null;
   selected_index?: number | null;
+  edit_revision?: number;
 };
 export const CAPTION_MEDIA_PAGE_SIZE = 12;
 
@@ -62,6 +64,7 @@ export async function signCaptionMediaItem(kind: CaptionMediaKind, row: CaptionM
     captions: kind === 'drafts' ? [...(row.captions ?? [])] : [],
     published_generation_id: kind === 'drafts' ? row.published_generation_id ?? null : null,
     selected_index: kind === 'drafts' ? row.selected_index ?? null : null,
+    revision: kind === 'drafts' ? row.edit_revision ?? null : null,
     image_url: imageUrl,
     image_unavailable: imageUrl === null,
   };

@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     const table = filters.kind === 'published' ? 'ai_generations' : 'caption_drafts';
     const fields = filters.kind === 'published'
       ? 'id,caption,style,created_at,image_path'
-      : 'id,prompt,captions,style,model,created_at,image_path,published_generation_id,selected_index';
+      : 'id,prompt,captions,style,model,created_at,image_path,published_generation_id,selected_index,edit_revision';
     const query = filters.chain
       ? client.from('prompt_chain_caption_media').select(`draft:caption_drafts(${fields})`).eq('chain_id', filters.chain)
       : client.from(table).select(fields);

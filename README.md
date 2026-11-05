@@ -122,3 +122,10 @@ All new Prompt Studio photo uploads and generated images use `caption-images` an
 Apply `database/unified-caption-media.sql`, then `database/shared-image-references.sql`, `database/caption-chain-media-links.sql`, `database/studio-response-access.sql` and `database/caption-edit-duplicate-guards.sql` before deploying the updated callers. It adds database identities for caption results, an idempotent `save_caption_draft` RPC, and repeat-safe publishing through both existing publish functions. Different captions on one image remain separate media. Existing duplicate rows and older `prompt-chain-media` files are retained; older runs continue reading their original bucket. Shared image cleanup now counts Studio run references.
 
 **Generated media** shows source photos, caption drafts, published captions, generic chain runs, and saved responses from all three platforms. Legacy app rows are not assigned to a chain unless an actual link was recorded. `test/unified-caption-media.sql` verifies the shared records and permissions inside a rolled-back transaction.
+
+
+## Manage caption drafts
+
+In **Media & responses → Photos & captions → Drafts**, use **Create draft**, **Edit draft**, or **Delete draft**. Manual creation accepts a source upload or a saved image and either nine grouped options or three options in one humor style. Editing supports caption text, description, model label, style, and changing the draft photo. Generated and manually created drafts share the same records and duplicate protection.
+
+Apply `database/studio-draft-crud.sql` after the shared media migrations. Draft mutations require `profiles.is_superadmin = true`, including accounts without the legacy admin role. Revisions detect concurrent changes from Studio, HP Admin Panel, image replacement, and publication. Editing or deleting a draft preserves its published caption and shared image; deletion removes the draft's chain associations. Deletion requires an explicit confirmation in the interface. New drafts retain the existing daily allowance. `test/studio-draft-crud.sql` exercises the real RPCs and rolls back all fixtures.

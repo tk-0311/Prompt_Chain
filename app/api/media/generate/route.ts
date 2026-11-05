@@ -38,7 +38,7 @@ export async function POST(request:Request) {
     if(draft.error||!draft.data)throw new HttpError(draft.error?.code==='P0001'?429:502,'Could not save the caption options. Please try again.');
     const association=await client.rpc('link_prompt_chain_caption_media',{p_chain_id:chain.id,p_chain_name:chain.name,p_chain_revision:chain.revision,p_draft_id:draft.data});
     if(association.error)throw new HttpError(502,'Captions were saved, but their chain link could not be saved. Find them in All generated media.');
-    const {data:record,error:readError}=await client.from('caption_drafts').select('id,image_path,prompt,model,style,captions,published_generation_id,selected_index,created_at').eq('id',draft.data).single();
+    const {data:record,error:readError}=await client.from('caption_drafts').select('id,image_path,prompt,model,style,captions,published_generation_id,selected_index,created_at,edit_revision').eq('id',draft.data).single();
     if(readError||!record)throw new HttpError(502,'Captions were saved, but could not be loaded. Refresh the media library.');
     const item=await signCaptionMediaItem('drafts',record,async path=>{
       const signed=await client.storage.from('caption-images').createSignedUrl(path,3600);
