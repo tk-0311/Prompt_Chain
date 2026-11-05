@@ -41,7 +41,7 @@ export function parseCaptionMediaQuery(params: URLSearchParams): { kind: Caption
   const offset = Number(offsetText);
   if (!/^(0|[1-9][0-9]*)$/.test(offsetText) || !Number.isSafeInteger(offset) || offset > 100000) throw new Error('Invalid caption media page.');
   const chain = params.get('chain');
-  if (chain !== null && (kind !== 'drafts' || !uuidPattern.test(chain))) throw new Error('Invalid caption media chain filters.');
+  if (chain !== null && !uuidPattern.test(chain)) throw new Error('Invalid caption media chain filters.');
   return { kind, offset, ...(chain ? { chain } : {}) };
 }
 

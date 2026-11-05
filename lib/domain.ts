@@ -2,7 +2,7 @@ export type Step = { enabled?: boolean; model_id?: string | null; provider?: str
 export type Chain = { id: string; name: string; description: string; revision: number; updated_at: string; created_at: string; prompt_chain_steps: (Step & {position: number})[] };
 export type Media = { bucket?: 'caption-images' | 'prompt-chain-media'; path: string; mime_type: string; url?: string; unavailable?: boolean };
 export type Output = { position: number; title: string; model: string; text: string; media: Media[]; duration_ms: number };
-export type Run = { id: string; chain_id: string; chain_name: string; chain_revision: number; steps: Step[]; input_text: string; input_media: Media[]; status: 'queued' | 'running' | 'completed' | 'failed'; next_step: number; error: string | null; created_at: string; prompt_chain_run_steps: Output[] };
+export type Run = { display_name?: string | null; notes?: string; edit_revision?: number; id: string; chain_id: string; chain_name: string; chain_revision: number; steps: Step[]; input_text: string; input_media: Media[]; status: 'queued' | 'running' | 'completed' | 'failed'; next_step: number; error: string | null; created_at: string; prompt_chain_run_steps: Output[] };
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function isSuperadmin(profile: unknown): boolean {
   return !!profile && typeof profile === 'object' && (profile as Record<string, unknown>).is_superadmin === true;

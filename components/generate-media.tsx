@@ -10,6 +10,9 @@ import GenerationForm from './generation-form';
 import RunCard from './run-card';
 
 type Props = {
+  initialFormat?: 'caption'|'chain';
+  onRunChanged: (run:Run)=>void;
+  onRunDeleted: (id:string)=>void;
   chains: Chain[];
   models: CatalogModel[];
   loading: boolean;
@@ -31,8 +34,8 @@ function stepModel(step: Step, models: CatalogModel[]) {
   catch { return undefined; }
 }
 
-export default function GenerateMedia({ chains, models, loading, selectedChainId, onSelect, onEdit, onViewHistory, onGenerate, busy, run, onResume, captionResult, publishing, onPublish }: Props) {
-  const [format,setFormat]=useState<'caption'|'chain'>('caption');
+export default function GenerateMedia({ initialFormat, onRunChanged, onRunDeleted, chains, models, loading, selectedChainId, onSelect, onEdit, onViewHistory, onGenerate, busy, run, onResume, captionResult, publishing, onPublish }: Props) {
+  const [format,setFormat]=useState<'caption'|'chain'>(initialFormat??'caption');
   const selected = chains.find(chain => chain.id === selectedChainId) ?? chains[0];
   const steps = [...(selected?.prompt_chain_steps ?? [])].sort((a, b) => a.position - b.position);
   const active = steps.filter(step => step.enabled !== false);
@@ -61,10 +64,10 @@ export default function GenerateMedia({ chains, models, loading, selectedChainId
             })}</ol></details>
             <button className="secondary small generation-chain-history" type="button" onClick={() => onViewHistory(selected.id,format)}>View this chain’s media ↗</button>
           </section>
-          <section className="panel generation-start-panel" aria-labelledby="generation-input-heading"><div className="section-label">THE STARTING MATERIAL</div><h2 id="generation-input-heading">Make something new.</h2><p className="panel-description">The saved prompts can be enough on their own. Add text or a photo when this chain needs it.</p><GenerationForm key={`${selected.id}:${format}`} steps={steps} models={models} chainId={selected.id} disabledReason={loading ? 'Loading chain and model settings…' : format==='caption'?captionChainProblem(selected,models)||undefined:undefined} progressLabel={format==='caption'?'Generating captions':undefined} busy={busy} stepIndex={currentRun?.next_step ?? 0} onGenerate={form => {form.set('format',format);return onGenerate(selected.id,form);}} /></section>
+          <section className="panel generation-start-panel" aria-labelledby="generation-input-heading"><div className="section-label">THE STARTING MATERIAL</div><h2 id="generation-input-heading">Make something new.</h2><p className="panel-description">The saved prompts can be enough on their own. Add text or a photo when this chain needs it.</p><GenerationForm allowSaveOnly={format==='chain'} key={`${selected.id}:${format}`} steps={steps} models={models} chainId={selected.id} disabledReason={loading ? 'Loading chain and model settings…' : format==='caption'?captionChainProblem(selected,models)||undefined:undefined} progressLabel={format==='caption'?'Generating captions':undefined} busy={busy} stepIndex={currentRun?.next_step ?? 0} onGenerate={form => {form.set('format',format);return onGenerate(selected.id,form);}} /></section>
         </div>
         <section className="generation-results" aria-labelledby="generation-results-heading"><div className="generation-results-heading"><div><div className="section-label">THE OUTPUT OF YOUR IDEAS</div><h2 id="generation-results-heading">Your results</h2></div>{currentRun && <span className={`status ${currentRun.status}`}>{currentRun.status === 'running' ? 'In progress' : currentRun.status}</span>}</div>
-          {format==='caption'?(captionResult&&captionResult.chain.id===selected.id?<CaptionGenerationResult result={captionResult} publishing={publishing} onPublish={onPublish}/>:<div className="panel generation-results-empty"><h3>{busy?'Generating caption media…':'Your caption media will appear here.'}</h3><p>The source photo is saved once. Choose a caption to publish it in the shared media library.</p></div>):currentRun ? <RunCard run={currentRun} busy={busy} onResume={onResume} /> : <div className="panel generation-results-empty"><span className="generation-result-mark" aria-hidden="true">✳</span><h3>Your next result starts here.</h3><p>Generate this chain to see its final result, every step’s response, and the prompts used along the way.</p><div className="generation-result-flow" aria-hidden="true"><span>01</span><i>→</i><span>02</span><i>→</i><span>✳</span></div></div>}
+          {format==='caption'?(captionResult&&captionResult.chain.id===selected.id?<CaptionGenerationResult result={captionResult} publishing={publishing} onPublish={onPublish}/>:<div className="panel generation-results-empty"><h3>{busy?'Generating caption media…':'Your caption media will appear here.'}</h3><p>The source photo is saved once. Choose a caption to publish it in the shared media library.</p></div>):currentRun ? <RunCard onChanged={onRunChanged} onDeleted={onRunDeleted} run={currentRun} busy={busy} onResume={onResume} /> : <div className="panel generation-results-empty"><span className="generation-result-mark" aria-hidden="true">✳</span><h3>Your next result starts here.</h3><p>Generate this chain to see its final result, every step’s response, and the prompts used along the way.</p><div className="generation-result-flow" aria-hidden="true"><span>01</span><i>→</i><span>02</span><i>→</i><span>✳</span></div></div>}
           <p className="generation-save-note">Runs and responses are saved in the response history. Generating here does not change the chains assigned to either app.</p>
         </section>
       </div>

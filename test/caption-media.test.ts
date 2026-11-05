@@ -29,10 +29,11 @@ test('only supported kinds and unambiguous known filters can change media scope'
   }
 });
 
-test('chain filtering requires a valid chain and draft output', () => {
+test('chain filtering supports drafts and published media with a valid chain', () => {
   const chain='11111111-1111-4111-8111-111111111111';
   assert.deepEqual(parse(`kind=drafts&chain=${chain}`), {kind:'drafts',offset:0,chain});
-  for(const query of [`chain=${chain}`, 'kind=drafts&chain=invalid', `kind=drafts&chain=${chain}&chain=${chain}`]) assert.throws(()=>parse(query), /filters/i);
+  assert.deepEqual(parse(`chain=${chain}`),{kind:'published',offset:0,chain});
+  for(const query of [ 'kind=drafts&chain=invalid', `kind=drafts&chain=${chain}&chain=${chain}`]) assert.throws(()=>parse(query), /filters/i);
 });
 
 test('published items preserve captions without disclosing paths, ownership or private prompt/model fields', async () => {

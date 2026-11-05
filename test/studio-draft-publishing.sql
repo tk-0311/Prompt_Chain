@@ -2,7 +2,7 @@
 begin;
 select set_config('publish_test.admin',(select user_id::text from public.profiles where is_superadmin limit 1),true);
 select set_config('publish_test.owner',(select user_id::text from public.profiles p where not is_superadmin and role='user'
-  and (select count(*) from public.caption_drafts d where d.user_id=p.user_id and d.created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')<7 limit 1),true);
+  and private.caption_draft_daily_usage(p.user_id)<7 limit 1),true);
 select set_config('publish_test.photo',(select image_path from public.ai_generations where image_path is not null limit 1),true);
 select set_config('publish_test.marker',gen_random_uuid()::text,true);
 select set_config('request.jwt.claim.sub',current_setting('publish_test.owner'),true);
@@ -31,8 +31,7 @@ do $$ declare draft public.caption_drafts%rowtype; post uuid; duplicate uuid; be
   duplicate:=public.studio_publish_caption_draft(current_setting('publish_test.three')::uuid,0,1);
   if duplicate<>post then raise exception 'Equivalent captions from different drafts created duplicate media'; end if;
   perform set_config('publish_test.post',post::text,true);
-  select * into draft from public.caption_drafts where id=draft.id;
-  if draft.published_generation_id<>post or draft.selected_index<>3 or draft.edit_revision<>3 then raise exception 'Publication did not update the draft selection and revision'; end if;
+  if exists(select 1 from public.caption_drafts where id=draft.id) then raise exception 'Published draft options were retained'; end if;
   begin perform public.studio_publish_caption_draft(gen_random_uuid(),0,1); raise exception 'Missing draft accepted'; exception when no_data_found then null; end;
 end; $$;
 reset role;

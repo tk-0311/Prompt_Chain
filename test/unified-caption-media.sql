@@ -2,8 +2,7 @@
 begin;
 select set_config('request.jwt.claim.sub',(select user_id::text from public.profiles
   where is_superadmin and role='admin'
-  and (select count(*) from public.caption_drafts d where d.user_id=profiles.user_id
-       and d.created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')<8
+  and private.caption_draft_daily_usage(profiles.user_id)<7
   order by created_at limit 1),true);
 set local role authenticated;
 do $$
@@ -31,6 +30,11 @@ begin
   if another=first_draft then raise exception 'Different captions must be kept for the same image'; end if;
   another_published:=public.publish_caption_choice(another,0);
   if another_published=published then raise exception 'A different published caption was incorrectly merged'; end if;
+  if exists(select 1 from public.caption_drafts where id in (first_draft,another)) then raise exception 'Published draft options were retained'; end if;
+  options:=array(select marker||' caption '||n from generate_series(1,9)n);
+  first_draft:=public.save_caption_draft(photo,'Pending duplicate target','test-model','mixed',options);
+  options[1]:=marker||' pending different caption';
+  another:=public.save_caption_draft(photo,'Pending duplicate edit','test-model','mixed',options);
   perform set_config('test.edit_draft',another::text,true);
   perform set_config('test.edit_published',another_published::text,true);
   perform set_config('test.caption_marker',marker,true);

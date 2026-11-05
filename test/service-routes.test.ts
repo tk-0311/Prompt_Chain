@@ -13,6 +13,7 @@ test('production service routes verify app signatures, user sessions, surface ac
   let studioAccess: boolean | null = null; let credentialsReady = false; let assignmentWrites = 0;
   const alternativeId = crypto.randomUUID(); const alternativeStepId = crypto.randomUUID();
   const textChainId = crypto.randomUUID(); const imageChainId = crypto.randomUUID();
+  let runMutationError:string|null=null;
   let nativeRunInserts = 0; let appResponseReads = 0;
   let publicationError: string | null = null; let publicationCalls = 0;
   let draftWrites = 0; let draftMutationError: string | null = null;
@@ -67,11 +68,17 @@ test('production service routes verify app signatures, user sessions, surface ac
       data = id === `eq.${alternativeId}` ? { id: alternativeId, revision: 2, name: 'Alternate captions', description: '', prompt_chain_steps: [{ ...chain.steps[0], id: alternativeStepId }] }
         : id === `eq.${textChainId}` ? textChain : id === `eq.${imageChainId}` ? imageChain : null;
     }
+    else if (url.pathname === '/rest/v1/rpc/update_prompt_chain_run' || url.pathname === '/rest/v1/rpc/delete_prompt_chain_run') {
+      const row=nativeRuns.get(body.p_id);const code=runMutationError??(row&&row.edit_revision!==body.p_revision?'40001':null);
+      if(code){response.statusCode=400;data={code,message:'Private run error'};}
+      else if(url.pathname.endsWith('update_prompt_chain_run')){if(row){Object.assign(row,{display_name:body.p_name,input_text:body.p_input,notes:body.p_notes,edit_revision:Number(row.edit_revision)+1});data=body.p_id;}else data=null;}
+      else {data=nativeRuns.delete(body.p_id);}
+    }
     else if (url.pathname === '/rest/v1/prompt_chain_runs') {
       if (request.method === 'POST') {
         nativeRunInserts++;
         assert.equal(body.created_by, userId);
-        nativeRuns.set(body.id, { ...body, status: 'queued', next_step: 0, error: null, created_at: new Date().toISOString(), prompt_chain_run_steps: [] });
+        nativeRuns.set(body.id, { ...body, display_name:null,notes:'',edit_revision:1,status: 'queued', next_step: 0, error: null, created_at: new Date().toISOString(), prompt_chain_run_steps: [] });
         data = null;
       } else {
         const id = url.searchParams.get('id');
@@ -90,6 +97,7 @@ test('production service routes verify app signatures, user sessions, surface ac
         data = surface && surface !== `eq.${appResponse.surface}` ? [] : [appResponseSummary];
       }
     }
+    else if (url.pathname === '/rest/v1/prompt_chain_published_media') {data=[{published:publishedMedia[0]}];}
     else if (url.pathname === '/rest/v1/prompt_chain_caption_media') {
       assert.equal(url.searchParams.get('chain_id'), `eq.${chainId}`);
       data = [{draft:draftMedia[3]}];
@@ -187,6 +195,20 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.deepEqual(startedRun.run.prompt_chain_run_steps, []);
     assert.doesNotMatch(JSON.stringify(startedRun), /fixture-provider-key|encrypted_api_key/);
 
+    const runPath=`/api/runs/${startedRun.run.id}`;
+    const editRun={revision:1,name:'My saved run',input:'New input',notes:'Saved notes'};
+    const mutateRun=(method:string,value:unknown,signedIn=true,origin=base)=>fetch(base+runPath,{method,headers:{Origin:origin,'Content-Type':'application/json',...(signedIn?{Cookie:cookie}:{})},body:JSON.stringify(value)});
+    assert.equal((await mutateRun('PUT',editRun,false)).status,401);
+    studioAccess=false;assert.equal((await mutateRun('DELETE',{revision:1})).status,403);studioAccess=true;
+    assert.equal((await mutateRun('PUT',editRun,true,'https://other.example')).status,403);
+    assert.equal((await mutateRun('PUT',{...editRun,steps:[]})).status,400);
+    assert.equal((await mutateRun('DELETE',{revision:'1'})).status,400);
+    const changed=await mutateRun('PUT',editRun);assert.equal(changed.status,200);assert.equal((await changed.json()).run.display_name,'My saved run');
+    assert.equal((await mutateRun('PUT',editRun)).status,409);
+    runMutationError='55P03';assert.equal((await mutateRun('DELETE',{revision:2})).status,409);runMutationError=null;
+    assert.equal((await mutateRun('DELETE',{revision:2})).status,200);
+    assert.equal((await fetch(base+runPath,{headers:{Cookie:cookie}})).status,404);
+
     // Shared caption-media generation/publishing still requires both the flag and same origin.
     const generateMedia=(signedIn=true)=>{const form=new FormData();form.set('chain_id',textChainId);return fetch(base+'/api/media/generate',{method:'POST',headers:{Origin:base,...(signedIn?{Cookie:cookie}:{})},body:form});};
     assert.equal((await generateMedia(false)).status,401);
@@ -259,6 +281,7 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.equal(filteredBody.items.length,1);assert.equal(filteredBody.items[0].id,draftMedia[3].id);
     assert.equal(filteredBody.hasMore,false);
 
+    const publishedChain=await fetch(base+`/api/media?kind=published&chain=${chainId}`,{headers:{Cookie:cookie}});assert.equal(publishedChain.status,200);assert.equal((await publishedChain.json()).items[0].id,publishedMedia[0].id);
     missingSavedImages = true;
     for (const kind of ['published', 'drafts']) {
       const unavailablePage = await fetch(base + `/api/media?kind=${kind}&offset=24`, { headers: { Cookie: cookie } });

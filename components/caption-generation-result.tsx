@@ -4,6 +4,7 @@ import type { StudioCaptionResult } from '@/lib/studio-caption-media';
 import { CopyTextButton } from './run-card';
 export default function CaptionGenerationResult({result,publishing,onPublish}:{result:StudioCaptionResult;publishing:boolean;onPublish:(index:number)=>void}){
   const names=['Dry humor','Wholesome humor','Absurd humor'];const published=result.publishedId??result.draft.published_generation_id;
+  if(published)return <section className="panel caption-generation-result"><h3>Published to HumorProject Personal</h3>{result.draft.image_url&&<img className="caption-result-photo" src={result.draft.image_url} alt="Photo for your published caption"/>}<p className="output-text">{result.publishedCaption}</p><p className="meta">The draft and its other options have been removed.</p>{result.publishedUrl&&<a className="text-button" href={result.publishedUrl} target="_blank" rel="noreferrer">View published caption ↗</a>}</section>;
   return <section className="panel caption-generation-result" aria-label="Generated caption media">
     <h3>{result.chain.name}</h3><p className="meta">One source photo · Nine caption options · Revision {result.chain.revision}</p>
     {result.draft.image_url?<a href={result.draft.image_url} target="_blank" rel="noreferrer"><img className="caption-result-photo" src={result.draft.image_url} alt="Source photo for the generated captions"/></a>:<p>Source photo unavailable. Captions are saved below.</p>}

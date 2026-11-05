@@ -2,7 +2,7 @@
 begin;
 select set_config('draft_test.admin',(select user_id::text from public.profiles where is_superadmin limit 1),true);
 select set_config('draft_test.owner',(select user_id::text from public.profiles p where not is_superadmin and role='user'
-  and (select count(*) from public.caption_drafts d where d.user_id=p.user_id and d.created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC')<8 limit 1),true);
+  and private.caption_draft_daily_usage(p.user_id)<7 limit 1),true);
 select set_config('draft_test.photo',(select image_path from public.ai_generations where image_path is not null limit 1),true);
 select set_config('draft_test.replacement',(select name from storage.objects where bucket_id='caption-images' and name<>current_setting('draft_test.photo')
   and metadata->>'mimetype' in ('image/png','image/jpeg','image/webp') and (metadata->>'size')::bigint between 1 and 3145728 limit 1),true);
@@ -14,9 +14,11 @@ do $$ declare id uuid; duplicate uuid; other uuid; published uuid; options text[
   id:=public.save_caption_draft(current_setting('draft_test.photo'),'Original prompt','test-model','mixed',options);
   duplicate:=public.save_caption_draft(current_setting('draft_test.photo'),'Original prompt','test-model','mixed',options);
   if id<>duplicate then raise exception 'Creating identical drafts duplicated a row'; end if;
-  published:=public.publish_caption_choice(id,0);
   options[1]:=current_setting('draft_test.marker')||' another option';
   other:=public.save_caption_draft(current_setting('draft_test.replacement'),'Another draft','test-model','mixed',options);
+  published:=public.publish_caption_choice(other,0);
+  options[1]:=current_setting('draft_test.marker')||' duplicate target';
+  other:=public.save_caption_draft(current_setting('draft_test.replacement'),'Pending target','test-model','mixed',options);
   perform set_config('draft_test.id',id::text,true);
   perform set_config('draft_test.other',other::text,true);
   perform set_config('draft_test.published',published::text,true);
@@ -33,7 +35,7 @@ set local role authenticated;
 do $$ declare draft public.caption_drafts%rowtype; options text[]; expected integer; begin
   if public.is_admin() or not public.prompt_studio_is_superadmin() then raise exception 'Flag-only setup failed'; end if;
   select * into draft from public.caption_drafts where id=current_setting('draft_test.id')::uuid;
-  if draft.id is null or draft.edit_revision<>2 then raise exception 'Read or publication revision failed'; end if;
+  if draft.id is null or draft.edit_revision<>1 then raise exception 'Read or publication revision failed'; end if;
   options:=draft.captions; options[2]:=current_setting('draft_test.marker')||' edited option';
   perform public.studio_update_caption_draft(draft.id,draft.edit_revision,options,'mixed','Edited prompt','Manual',current_setting('draft_test.replacement'));
   expected:=draft.edit_revision+1;
@@ -41,8 +43,8 @@ do $$ declare draft public.caption_drafts%rowtype; options text[]; expected inte
   if draft.edit_revision<>expected or draft.user_id<>current_setting('draft_test.owner')::uuid
     or draft.image_path<>current_setting('draft_test.replacement') or draft.prompt<>'Edited prompt'
     or draft.model<>'Manual' or draft.captions<>options then raise exception 'Draft update fields or ownership failed'; end if;
-  if draft.published_generation_id<>current_setting('draft_test.published')::uuid then raise exception 'Draft update lost its publication link'; end if;
-  if (select caption from public.ai_generations where id=draft.published_generation_id)<>current_setting('draft_test.marker')||' option 1' then raise exception 'Editing changed the published caption'; end if;
+  if draft.published_generation_id is not null then raise exception 'Editing published a draft'; end if;
+  if (select caption from public.ai_generations where id=current_setting('draft_test.published')::uuid)<>current_setting('draft_test.marker')||' another option' then raise exception 'Editing changed the published caption'; end if;
   begin perform public.studio_update_caption_draft(draft.id,expected-1,options,'mixed','Stale','Manual',null);
     raise exception 'A stale edit overwrote the draft'; exception when serialization_failure then null; end;
   begin perform public.studio_delete_caption_draft(draft.id,expected-1);

@@ -2,6 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element -- Storage images use short-lived signed URLs. */
 import { useEffect, useState } from 'react';
+import RunManagementDialog from './run-management-dialog';
 import { buildPrompt, type Media, type Run } from '@/lib/domain';
 
 const date = (value: string) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -41,18 +42,22 @@ function RunImage({ media, alt, source = false }: { media: Media & { unavailable
   </figure>;
 }
 
-export default function RunCard({ run, onResume, busy }: { run: Run; onResume: (run: Run) => void; busy: boolean }) {
+export default function RunCard({ run, onResume, busy, onChanged, onDeleted }: { run: Run; onResume: (run: Run) => void; busy: boolean; onChanged?: (run:Run)=>void; onDeleted?: (id:string)=>void }) {
+  const [dialog,setDialog]=useState<'edit'|'delete'|null>(null);
   const outputs = [...run.prompt_chain_run_steps].sort((a, b) => a.position - b.position);
   const latest = outputs.at(-1);
   const canResume = run.status !== 'completed' && run.next_step < run.steps.length;
   return <article className="run-card response-run-card">
     <header>
       <div>
-        <div className="run-heading"><h3>{run.chain_name}</h3><span className={`status ${run.status}`}>{run.status === 'running' ? 'In progress' : run.status}</span></div>
+        <div className="run-heading"><h3>{run.display_name??run.chain_name}</h3><span className={`status ${run.status}`}>{run.status === 'running' ? 'In progress' : run.status}</span></div>
         <p className="meta">{date(run.created_at)} <span>·</span> Revision {run.chain_revision} <span>·</span> {outputs.length}/{run.steps.length} steps completed</p>
       </div>
       {canResume && <button className="secondary small" type="button" disabled={busy} onClick={() => onResume(run)}>{run.status === 'running' && busy ? 'Running…' : run.status === 'failed' ? 'Retry step' : 'Resume run'} ↗</button>}
     </header>
+    {onChanged&&onDeleted&&<div className="actions run-management-actions"><button className="secondary small" disabled={busy||!run.edit_revision} onClick={()=>setDialog('edit')}>Edit run</button><button className="text-button danger-text" disabled={busy||!run.edit_revision} onClick={()=>setDialog('delete')}>Delete run</button></div>}
+    {dialog&&onChanged&&onDeleted&&<RunManagementDialog run={run} deleting={dialog==='delete'} onClose={()=>setDialog(null)} onChanged={onChanged} onDeleted={onDeleted}/>}
+    {run.notes&&<div className="input-summary"><b>NOTES</b>{run.notes}</div>}
     {run.input_media.length > 0 && <div className="response-source-strip"><span className="section-label">SOURCE IMAGE</span><div>{run.input_media.map(media => <RunImage key={media.path} media={media} alt="Source image for this run" source />)}</div></div>}
     {run.input_text && <p className="input-summary"><b>STARTING TEXT</b>{run.input_text}</p>}
     {run.error && <p className="error" role="alert">{run.next_step < run.steps.length ? `Step ${run.next_step + 1}: ` : ''}{run.error}</p>}
