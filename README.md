@@ -11,6 +11,7 @@ A standalone Next.js application for The Humor Project. Build sequential prompt 
 - Each run saves an immutable chain revision. Steps execute individually so long chains work within Vercel request limits. Execution leases prevent simultaneous requests from running the same step twice. Interrupted runs can be resumed; failed steps can be retried without rerunning completed steps.
 - Text and caption generation with the current catalog; private source uploads and signed media URLs. Image output is available only for models with verified image-generation support.
 - Central AI execution for HP Admin Panel and HumorProject Personal, using the same chain and step records as the Studio editor. See [the shared chain/API contract](docs/centralized-prompt-chains.md).
+- A dedicated **Generate media** workspace lets you select any saved chain, supply text or a source image, generate the result, inspect every step and retry failures. The editor shares the same input form and resumable run API.
 - Chain-specific history and a paginated **Media & responses** library. Every native step shows its response, prompt template and submitted prompt. A separate **Application responses** tab displays saved HP Admin Panel and HumorProject Personal responses. Older app records do not contain prompt or chain snapshots and are labelled accordingly. Deleting a chain retains its native run history.
 - Light, dark, and system themes, persisted in the browser.
 
@@ -86,6 +87,12 @@ On the **Prompt chains** page, use **App connections** to select a saved chain f
 Only superadmins can change assignments. Eligible chains need at least one active step, the source image on the first active step, text outputs, registered models, verified image-input support where needed, and configured credentials. Save editor changes before selecting a chain. Changing an assignment affects new caption requests; existing runs and their saved prompts remain intact. A stale assignment or edited candidate returns a conflict and requires review before applying again.
 
 The [`database/app-chain-selection.sql`](database/app-chain-selection.sql) migration adds transactional selection and protects concurrent chain edits. [`test/app-chain-selection.sql`](test/app-chain-selection.sql) verifies selection, independent/shared app choices, exact timestamp/revision checks, caption requirements and access denial inside a rolled-back transaction.
+
+## Generate media
+
+Open **Generate media** in the sidebar, select a saved prompt chain and add any required source image or optional starting text. Click **Generate media** to run its enabled steps in order. The results panel shows progress, the final output, every step response, saved prompt details and retry controls. Outputs are also kept in **Media & responses**. A saved chain's editor has a **Generate media** shortcut.
+
+This general workflow preserves the selected chain's output instructions. HP Admin Panel and HumorProject Personal continue using the centralized caption API, which adds their humor styles and required structured caption format. A general Studio run is not an exact preview of those additional caption rules. Provider credentials remain server-side, and superadmin authorization is enforced by the existing run endpoints.
 
 ## Prompt inputs and outputs
 
