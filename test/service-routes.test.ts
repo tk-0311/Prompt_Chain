@@ -4,28 +4,40 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { serviceHeaders } from '../lib/service-signature';
+import { createServerClient } from '@supabase/ssr';
+import { encryptApiKey } from '../lib/api-key-crypto';
 
 test('production service routes verify app signatures, user sessions, surface access, quotas and credential preflight', async () => {
   const secret = 'ab'.repeat(32); const userId = crypto.randomUUID(); const modelId = crypto.randomUUID(); const chainId = crypto.randomUUID(); const stepId = crypto.randomUUID();
   let role = 'user'; let allowed = true; let authCalls = 0; let records = 0; let modelReads = 0;
+  let studioAccess: boolean | null = null; let credentialsReady = false; let assignmentWrites = 0;
+  const alternativeId = crypto.randomUUID(); const alternativeStepId = crypto.randomUUID();
+  const assignments = ['admin_panel', 'humor_project'].map(surface => ({ surface, chain_id: chainId, updated_at: '2026-11-04T23:37:32.123456+00:00' }));
   const chain = { id: chainId, revision: 1, name: 'Fixture captions', description: '', surface: 'humor_project', steps: [{ id: stepId, position: 0, title: 'Describe', prompt: 'Describe the image.', model_id: modelId, model: 'gemini-3.6-flash', include_image: true, output_type: 'text', enabled: true }] };
   const mock = createServer(async (request, response) => {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}; const url = new URL(request.url!, 'http://localhost');
     let data: unknown = {};
     if (url.pathname === '/auth/v1/user') { authCalls++; if (request.headers.authorization === 'Bearer invalid') { response.statusCode = 401; data = { message: 'Invalid JWT' }; } else data = { id: userId, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() }; }
-    else if (url.pathname === '/rest/v1/profiles') data = { role, is_superadmin: role === 'admin' };
+    else if (url.pathname === '/rest/v1/profiles') data = { role, is_superadmin: studioAccess ?? role === 'admin' };
+    else if (url.pathname === '/rest/v1/prompt_chain_assignments') data = assignments;
+    else if (url.pathname === '/rest/v1/prompt_chains') data = url.searchParams.get('id') === `eq.${alternativeId}` ? { id: alternativeId, revision: 2, name: 'Alternate captions', description: '', prompt_chain_steps: [{ ...chain.steps[0], id: alternativeStepId }] } : null;
+    else if (url.pathname === '/rest/v1/rpc/assign_prompt_chain') {
+      const current = assignments.find(item => item.surface === body.p_surface)!;
+      if (current.chain_id !== body.p_expected_chain_id || current.updated_at !== body.p_expected_updated_at) { response.statusCode = 409; data = { code: '40001', message: 'Changed' }; }
+      else { assignmentWrites++; current.chain_id = body.p_chain_id; current.updated_at = '2026-11-04T23:37:32.123457+00:00'; data = current; }
+    }
     else if (url.pathname === '/rest/v1/rpc/get_prompt_chain_for_surface') { if (body.p_surface === 'admin_panel' && role !== 'admin') { response.statusCode = 403; data = { code: '42501', message: 'Admin required' }; } else data = chain; }
     else if (url.pathname === '/rest/v1/rpc/claim_caption_attempt') data = allowed;
     else if (url.pathname === '/rest/v1/rpc/record_caption_chain_run') { records++; assert.equal(request.headers.authorization, 'Bearer fixture-user'); data = null; }
-    else if (url.pathname === '/rest/v1/ai_models') { modelReads++; const model = { id: modelId, name: 'Gemini', provider: 'gemini', model_id: 'gemini-3.6-flash', api_base_url: null, has_api_key: false, encrypted_api_key: null }; data = url.searchParams.has('id') ? model : [model]; }
+    else if (url.pathname === '/rest/v1/ai_models') { modelReads++; const metadata = { id: modelId, name: 'Gemini', provider: 'gemini' as const, model_id: 'gemini-3.6-flash', api_base_url: null }; const model = { ...metadata, has_api_key: credentialsReady, encrypted_api_key: credentialsReady ? encryptApiKey('fixture-provider-key', metadata, secret) : null }; data = url.searchParams.has('id') ? model : [model]; }
     else { response.statusCode = 404; data = { message: 'Unknown mock route' }; }
     response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(data));
   });
   mock.listen(0, '127.0.0.1'); await once(mock, 'listening'); const upstream = (mock.address() as { port: number }).port;
   const probe = createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening'); const port = (probe.address() as { port: number }).port; await new Promise<void>(resolve => probe.close(() => resolve()));
   const base = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, SUPABASE_URL: `http://127.0.0.1:${upstream}`, SUPABASE_PUBLISHABLE_KEY: 'fixture-key', AI_MODEL_ENCRYPTION_KEY: secret, GEMINI_API_KEY: '', OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', XAI_API_KEY: '', GROK_API_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, SUPABASE_URL: `http://127.0.0.1:${upstream}`, SUPABASE_PUBLISHABLE_KEY: 'fixture-key', APP_URL: base, AI_MODEL_ENCRYPTION_KEY: secret, GEMINI_API_KEY: '', OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', XAI_API_KEY: '', GROK_API_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = ''; child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
   const body = { version: 1, surface: 'humor_project', chain_id: chainId, revision: 1, style: 'all', image: { mime_type: 'image/png', base64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64') } };
   const send = (path: string, value: unknown, token = 'fixture-user') => { const raw = JSON.stringify(value); return fetch(base + path, { method: 'POST', headers: serviceHeaders(path, raw, token, secret), body: raw }); };
@@ -41,6 +53,23 @@ test('production service routes verify app signatures, user sessions, surface ac
     const missing = await send(path, body); const failure = await missing.json(); assert.equal(missing.status, 503); assert.equal(failure.failed_step.phase, 'credentials'); assert.equal(failure.failed_step.stepId, stepId); assert.equal(records, 1);
     assert.equal((await send('/api/v1/catalog', { version: 1 })).status, 403); role = 'admin';
     const response = await send('/api/v1/catalog', { version: 1 }); const catalog = await response.json(); assert.equal(response.status, 200); assert.equal(catalog.models[0].capabilities.image_input, true); assert.equal(catalog.models[0].configured, false); assert.doesNotMatch(JSON.stringify(catalog), /encrypted_api_key|fixture-user|ab{10}/);
+    // Interactive management remains cookie-authenticated and superadmin-only.
+    assert.equal((await fetch(base + '/api/assignments')).status, 401);
+    const jar = new Map<string, string>();
+    const sessionClient = createServerClient(`http://127.0.0.1:${upstream}`, 'fixture-key', { cookies: { getAll: () => [...jar].map(([name, value]) => ({ name, value })), setAll: values => { for (const value of values) jar.set(value.name, value.value); } } });
+    const jwt = [Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url'), Buffer.from(JSON.stringify({ sub: userId, aud: 'authenticated', role: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url'), Buffer.from('fixture-signature').toString('base64url')].join('.');
+    const session = await sessionClient.auth.setSession({ access_token: jwt, refresh_token: 'fixture-refresh' }); assert.equal(session.error, null);
+    const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+    studioAccess = false; assert.equal((await fetch(base + '/api/assignments', { headers: { Cookie: cookie } })).status, 403); studioAccess = true;
+    const listed = await fetch(base + '/api/assignments', { headers: { Cookie: cookie } }); assert.equal(listed.status, 200); assert.match(listed.headers.get('cache-control')!, /no-store/); assert.equal((await listed.json()).assignments.length, 2);
+    const selection = { surface: 'admin_panel', chain_id: alternativeId, chain_revision: 2, expected_chain_id: chainId, expected_updated_at: assignments[0].updated_at };
+    const choose = (value: unknown, origin = base) => fetch(base + '/api/assignments', { method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
+    assert.equal((await choose(selection, 'https://other.example.org')).status, 403); assert.equal(assignmentWrites, 0);
+    assert.equal((await choose({ ...selection, surface: 'other-app' })).status, 400);
+    assert.equal((await choose({ ...selection, chain_revision: 1 })).status, 409); assert.equal(assignmentWrites, 0);
+    assert.equal((await choose(selection)).status, 503); assert.equal(assignmentWrites, 0, 'credentials checked before assignment'); credentialsReady = true;
+    const chosen = await choose(selection); assert.equal(chosen.status, 200); assert.equal((await chosen.json()).assignment.chain_id, alternativeId); assert.equal(assignmentWrites, 1); assert.equal(assignments[1].chain_id, chainId);
+    assert.equal((await choose(selection)).status, 409); assert.equal(assignmentWrites, 1, 'stale selection must not overwrite the assignment');
   } finally {
     if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); }
     await new Promise<void>((resolve, reject) => mock.close(error => error ? reject(error) : resolve()));

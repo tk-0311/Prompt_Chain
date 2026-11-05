@@ -79,6 +79,14 @@ Production builds validate the Supabase URL and publishable key before compilati
 
 Secrets stay in `.env.local` or Vercel environment variables and must not be committed. `AI_MODEL_ENCRYPTION_KEY` must match HP Admin Panel in every Vercel environment that uses the shared saved credentials.
 
+## Choose the chain used by each app
+
+On the **Prompt chains** page, use **App connections** to select a saved chain for **HP Admin Panel** or **HumorProject Personal**, then click **Apply chain** for that app. Both apps may share a chain. **Edit chain** opens the current assignment; **Refresh** reloads saved chains, model readiness and current choices.
+
+Only superadmins can change assignments. Eligible chains need at least one active step, the source image on the first active step, text outputs, registered models, verified image-input support where needed, and configured credentials. Save editor changes before selecting a chain. Changing an assignment affects new caption requests; existing runs and their saved prompts remain intact. A stale assignment or edited candidate returns a conflict and requires review before applying again.
+
+The [`database/app-chain-selection.sql`](database/app-chain-selection.sql) migration adds transactional selection and protects concurrent chain edits. [`test/app-chain-selection.sql`](test/app-chain-selection.sql) verifies selection, independent/shared app choices, exact timestamp/revision checks, caption requirements and access denial inside a rolled-back transaction.
+
 ## Prompt inputs and outputs
 
 Each prompt automatically receives the original starting text and the previous step's text output. You can place `{{input}}`, `{{previous}}`, or `{{step:1}}` (an earlier step number) inside a prompt. Step-number references follow the active step ordering and are validated when saving. Disabled steps remain editable and are skipped during execution.

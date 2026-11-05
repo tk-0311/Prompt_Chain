@@ -29,6 +29,14 @@ All editors use `prompt_chains` and `prompt_chain_steps`. `prompt_chain_assignme
 
 `model_id` identifies the registered Supabase model; `model` is its provider identifier, resolved from the catalog on save. `{{previous}}`, `{{step:1}}` and `{{style}}` work in caption prompts. Numbered references follow active execution order. Caption chains require a photo on the first active step and text outputs. Their final runtime contract produces three options for each of dry, wholesome and absurd, preserving nine-option drafts and publication order. General Prompt Studio chains retain their other input/output behavior.
 
+## Select each app’s active chain
+
+In Prompt Studio’s **Prompt chains → App connections**, choose a saved chain for each application and click **Apply chain**. Both applications can use the same chain. The controls show the current saved choice, offer an editor link, and keep pending choices independent. Incompatible chains explain what needs changing. Refresh updates chains, model readiness and assignment versions.
+
+Superadmin-only `GET /api/assignments` returns `{assignments:[{surface,chain_id,updated_at}]}`. `POST /api/assignments` accepts `{surface,chain_id,chain_revision,expected_chain_id,expected_updated_at}` and requires a same-origin session. Preserve the timestamp exactly; PostgreSQL timestamps may include microseconds. Structural/model/credential checks run before the transactional `assign_prompt_chain` RPC. Assignment and target-revision conflicts return HTTP 409 without changing the saved choice. The RPC serializes assignment changes, and native chain saves recheck assigned-caption requirements after acquiring the chain lock. No provider requests run during selection.
+
+Apply `database/app-chain-selection.sql` after the centralized chain migration. The migration does not change either current app choice. Existing caller getters resolve the new assignment for subsequent caption requests; saved run snapshots remain unchanged.
+
 ## Server API
 
 - `POST /api/v1/captions`: `{version:1,surface,chain_id,revision,style,image:{mime_type,base64}}`. The service loads the configured chain itself; callers cannot submit replacement prompts, model credentials or endpoints. A changed chain returns HTTP 409. Images are validated by size and byte signature. All credentials and input modalities are checked before the first provider call. A complete chain has a 235-second execution budget; Vercel handlers allow 300 seconds. The client does not retry generation automatically.
