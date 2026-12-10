@@ -8,6 +8,8 @@ import { runCaptionChain } from '@/lib/caption-chain-runner';
 import { withChainResponseHistory } from '@/lib/chain-responses';
 import { uploadUniqueImage } from '@/lib/storage/image-deduplication';
 import { signCaptionMediaItem } from '@/lib/caption-media';
+import { getCaptionImageDescription, saveCaptionImageDescription } from '@/lib/caption-image-descriptions';
+import { imageFingerprint } from '@/lib/storage/image-deduplication';
 export const maxDuration=300;
 
 export async function POST(request:Request) {
@@ -22,6 +24,8 @@ export async function POST(request:Request) {
     if(error||!saved)throw new HttpError(404,'This chain is unavailable.');
     const chain=parseCaptionPromptChain({...saved,steps:[...saved.prompt_chain_steps].sort((a:Step & {position:number},b:Step & {position:number})=>a.position-b.position)});
     if(!chain)throw new HttpError(400,'Caption media needs a source image on the first enabled step and text output from every enabled step.');
+    const imageHash=await imageFingerprint(bytes);
+    const cachedImageDescription=await getCaptionImageDescription(client,imageHash);
     const allowance=await client.rpc('claim_caption_attempt');
     if(allowance.error)throw new HttpError(503,'Could not check the caption generation allowance.');
     if(!allowance.data)throw new HttpError(429,'Your daily caption-set allowance has been reached.');
@@ -30,9 +34,17 @@ export async function POST(request:Request) {
     const execution={...chain,steps:active.map((step,index)=>index===0&&input.trim()?{...step,prompt:`${step.prompt}\n\nStarting context (source material):\n<chain-input>\n${input.trim()}\n</chain-input>`}:step)};
     const responses:Output[]=[];
     const result=await withChainResponseHistory(client,catalog,execution,'prompt_studio',capture=>runCaptionChain(catalog,execution,'all',
-      {mimeType:mime,base64:Buffer.from(bytes).toString('base64')},model=>loadModelApiKey(client,model),()=>{},undefined,
-      (index,text,duration)=>{capture(index,text,duration);responses.push({position:index,title:active[index].title,model:active[index].model,text,media:[],duration_ms:duration});}));
+      cachedImageDescription?undefined:{mimeType:mime,base64:Buffer.from(bytes).toString('base64')},model=>loadModelApiKey(client,model),()=>{},undefined,
+      (index,text,duration)=>{capture(index,text,duration);responses.push({position:index,title:active[index].title,model:active[index].model,text,media:[],duration_ms:duration});},
+      cachedImageDescription ?? undefined));
     const image=photo.path?{path:photo.path}:await uploadUniqueImage(client,{bucket:'caption-images',userId:user.id,bytes,contentType:mime});
+    if(result.imageDescription) {
+      try {
+        if(!await saveCaptionImageDescription(client,imageHash,image.path,result.imageDescription)) console.warn('[caption-image-description] Description skipped for a non-content-addressed image.');
+      } catch(error) {
+        console.error('[caption-image-description] Cache write failed:',(error as {code?:string}).code??'unknown');
+      }
+    }
     const prompt=`Caption chain: ${active.map(step=>step.title).join(' → ')}`.slice(0,3000);
     const draft=await client.rpc('save_caption_draft',{p_image_path:image.path,p_prompt:prompt,p_model:result.model,p_style:'mixed',p_captions:result.captions});
     if(draft.error||!draft.data)throw new HttpError(draft.error?.code==='P0001'?429:502,'Could not save the caption options. Please try again.');

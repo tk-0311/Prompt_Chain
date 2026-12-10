@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { serviceHeaders, verifyServiceRequest } from '../lib/service-signature';
 import { authenticatedClient } from '../lib/bearer-client';
 import { captionRequest } from '../lib/caption-request';
@@ -28,7 +29,9 @@ test('the installed Supabase SDK verifies the bearer token, then carries its ide
   await assert.rejects(authenticatedClient('https://project.supabase.co', 'test-key', 'bad', (async () => Response.json({ message: 'Invalid token' }, { status: 401 })) as typeof fetch), /Sign in again/);
 });
 test('caption requests accept image bytes and a chain revision, never caller prompts or endpoints', () => {
-  const input = { version: 1, surface: 'humor_project', chain_id: crypto.randomUUID(), revision: 1, style: 'all', image: { mime_type: 'image/png', base64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64') } };
+  const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+  const input = { version: 1, surface: 'humor_project', chain_id: crypto.randomUUID(), revision: 1, style: 'all', image_hash: createHash('sha256').update(bytes).digest('hex'), image: { mime_type: 'image/png', base64: bytes.toString('base64') } };
   assert.equal(captionRequest(input).image.mimeType, 'image/png');
-  for (const changed of [{ ...input, steps: [] }, { ...input, prompt: 'Arbitrary prompt' }, { ...input, api_base_url: 'https://attacker.example.org' }, { ...input, image: { ...input.image, mime_type: 'image/jpeg' } }, { ...input, image: { mime_type: 'image/png', base64: 'not base64' } }]) assert.throws(() => captionRequest(changed));
+  assert.equal(captionRequest({ ...input, image: undefined, cached_image_description: 'A cat on a desk.' }).cachedImageDescription, 'A cat on a desk.');
+  for (const changed of [{ ...input, steps: [] }, { ...input, prompt: 'Arbitrary prompt' }, { ...input, api_base_url: 'https://attacker.example.org' }, { ...input, image: { ...input.image, mime_type: 'image/jpeg' } }, { ...input, image: { mime_type: 'image/png', base64: 'not base64' } }, { ...input, image_hash: 'bad' }, { ...input, image_hash: '0'.repeat(64) }]) assert.throws(() => captionRequest(changed));
 });

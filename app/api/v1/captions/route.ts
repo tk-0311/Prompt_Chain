@@ -23,8 +23,8 @@ export async function POST(request: Request) {
       if (!allowance.data) throw new HttpError(429, 'Your daily caption generation allowance has been reached.');
     }
     const catalog = { models: await loadModelCatalog(client) };
-    const result = await withChainResponseHistory(client, catalog, chain, input.surface, capture => runCaptionChain(catalog, chain, input.style, input.image, model => loadModelApiKey(client, model), () => {}, undefined, capture));
-    return json({ version: 1, ...result, chain_id: chain.id, chain_revision: chain.revision });
+    const result = await withChainResponseHistory(client, catalog, chain, input.surface, capture => runCaptionChain(catalog, chain, input.style, input.image, model => loadModelApiKey(client, model), () => {}, undefined, capture, input.cachedImageDescription));
+    return json({ version: 1, captions: result.captions, model: result.model, image_description: result.imageDescription, chain_id: chain.id, chain_revision: chain.revision });
   } catch (error) {
     if (error instanceof ChainFailure) return json({ version: 1, error: error.message, failed_step: telemetryChainContext(error.context), model: error.model, provider_status: error.status }, error.httpStatus);
     return errorResponse(error);

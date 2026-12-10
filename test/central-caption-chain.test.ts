@@ -35,6 +35,39 @@ test('each link uses its own model and credentials, and text-only links receive 
   assert.deepEqual(requested, [visionId, writerId]);
   assert.equal(result.model, 'text-writer');
   assert.equal(result.captions.length, 3);
+  assert.equal(result.imageDescription, 'A student carrying too many books.');
+});
+
+test('cached descriptions skip image analysis and the first chain link', async () => {
+  const loaded: string[] = []; const requested: string[] = [];
+  const result = await runCaptionChain(catalog, chain, 'dry', undefined, async model => {
+    loaded.push(model.id); return `key-${model.id}`;
+  }, () => {}, async (model, _key, stage) => {
+    requested.push(model.id);
+    assert.equal(stage.image, undefined);
+    assert.match(stage.prompt, /A student carrying too many books/);
+    return '{"captions":["First joke","Second joke","Third joke"]}';
+  }, undefined, 'A student carrying too many books.');
+  assert.deepEqual(loaded, [writerId]);
+  assert.deepEqual(requested, [writerId]);
+  assert.equal(result.imageDescription, 'A student carrying too many books.');
+});
+
+test('single-step chains describe a new image once and use that text for caption generation', async () => {
+  const singleStep = { ...chain, steps: [chain.steps[0]] };
+  const requested: string[] = [];
+  const result = await runCaptionChain(catalog, singleStep, 'dry', image, async () => 'key', () => {}, async (_model, _key, stage) => {
+    requested.push(stage.prompt);
+    if (!stage.final) {
+      assert.deepEqual(stage.image, image);
+      return 'A student carrying too many books.';
+    }
+    assert.equal(stage.image, undefined);
+    assert.match(stage.prompt, /A student carrying too many books/);
+    return '{"captions":["First joke","Second joke","Third joke"]}';
+  });
+  assert.equal(requested.length, 2);
+  assert.equal(result.imageDescription, 'A student carrying too many books.');
 });
 
 test('missing assignments or credentials stop generation before calling any provider', async () => {

@@ -11,12 +11,13 @@ const captionsSchema = {
   type: 'object', properties: { captions: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 3 } },
   required: ['captions'], additionalProperties: false,
 };
-export type CaptionStage = { timeoutMs?: number; prompt: string; image?: { mimeType: string; base64: string }; final: boolean; allStyles?: boolean };
+export type CaptionStage = { timeoutMs?: number; prompt: string; image?: { mimeType: string; base64: string }; final: boolean; allStyles?: boolean; responseSchema?: Record<string, unknown>; responseSchemaName?: string };
 type ProviderRequest = { timeoutMs?: number; url: string; headers: Record<string, string>; body: Record<string, unknown> };
 
 export function buildProviderRequest(model: AiModel, key: string, stage: CaptionStage): ProviderRequest {
   const { prompt, image, final } = stage;
-  const schema = stage.allStyles ? allCaptionOptionsSchema() : captionsSchema;
+  const schema = stage.responseSchema ?? (stage.allStyles ? allCaptionOptionsSchema() : captionsSchema);
+  const schemaName = stage.responseSchemaName ?? 'caption_options';
   const imageUrl = image ? `data:${image.mimeType};base64,${image.base64}` : undefined;
   if (model.provider === 'gemini') return {
     url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.model_id)}:generateContent`,
@@ -28,7 +29,7 @@ export function buildProviderRequest(model: AiModel, key: string, stage: Caption
     url: 'https://api.openai.com/v1/responses', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     body: { model: model.model_id, store: false, max_output_tokens: final ? 4096 : 2048,
       input: [{ role: 'user', content: [{ type: 'input_text', text: prompt }, ...(image ? [{ type: 'input_image', image_url: imageUrl, detail: 'auto' }] : [])] }],
-      ...(final ? { text: { format: { type: 'json_schema', name: 'caption_options', strict: true, schema } } } : {}) },
+      ...(final ? { text: { format: { type: 'json_schema', name: schemaName, strict: true, schema } } } : {}) },
   };
   if (model.provider === 'anthropic') return {
     url: 'https://api.anthropic.com/v1/messages', headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
@@ -36,7 +37,7 @@ export function buildProviderRequest(model: AiModel, key: string, stage: Caption
       messages: [{ role: 'user', content: [...(image ? [{ type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.base64 } }] : []), { type: 'text', text: prompt }] }],
       // Anthropic only supports minItems 0/1, so cardinality is enforced
       // by the shared caption validator after its structured JSON response.
-      ...(final ? { output_config: { format: { type: 'json_schema', schema: stage.allStyles ? allCaptionOptionsSchema(true) : { ...captionsSchema, properties: { captions: { type: 'array', items: { type: 'string' }, description: 'Exactly three distinct captions.' } } } } } } : {}) },
+      ...(final ? { output_config: { format: { type: 'json_schema', schema: stage.responseSchema ?? (stage.allStyles ? allCaptionOptionsSchema(true) : { ...captionsSchema, properties: { captions: { type: 'array', items: { type: 'string' }, description: 'Exactly three distinct captions.' } } }) } } } : {}) },
   };
   const base = model.provider === 'grok' ? 'https://api.x.ai/v1' : compatibleBaseUrl(model.api_base_url);
   return {
@@ -45,7 +46,7 @@ export function buildProviderRequest(model: AiModel, key: string, stage: Caption
       messages: [{ role: 'user', content: image ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageUrl } }] : prompt }],
       // Generic compatible APIs vary in JSON-schema support. The prompt and
       // application validation enforce the output contract on these providers.
-      ...(final && model.provider === 'grok' ? { response_format: { type: 'json_schema', json_schema: { name: 'caption_options', strict: true, schema } } } : {}) },
+      ...(final && model.provider === 'grok' ? { response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema } } } : {}) },
   };
 }
 
