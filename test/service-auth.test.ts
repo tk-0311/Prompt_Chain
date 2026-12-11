@@ -31,7 +31,9 @@ test('the installed Supabase SDK verifies the bearer token, then carries its ide
 test('caption requests accept image bytes and a chain revision, never caller prompts or endpoints', () => {
   const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
   const input = { version: 1, surface: 'humor_project', chain_id: crypto.randomUUID(), revision: 1, style: 'all', image_hash: createHash('sha256').update(bytes).digest('hex'), image: { mime_type: 'image/png', base64: bytes.toString('base64') } };
-  assert.equal(captionRequest(input).image.mimeType, 'image/png');
+  const parsed = captionRequest(input);
+  assert.ok(parsed.image);
+  assert.equal(parsed.image.mimeType, 'image/png');
   assert.equal(captionRequest({ ...input, image: undefined, cached_image_description: 'A cat on a desk.' }).cachedImageDescription, 'A cat on a desk.');
   for (const changed of [{ ...input, steps: [] }, { ...input, prompt: 'Arbitrary prompt' }, { ...input, api_base_url: 'https://attacker.example.org' }, { ...input, image: { ...input.image, mime_type: 'image/jpeg' } }, { ...input, image: { mime_type: 'image/png', base64: 'not base64' } }, { ...input, image_hash: 'bad' }, { ...input, image_hash: '0'.repeat(64) }]) assert.throws(() => captionRequest(changed));
 });
