@@ -1,3 +1,4 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, checkOrigin, HttpError } from '@/lib/server';
 import { uuidPattern, type Step, type Run } from '@/lib/domain';
 import { loadModelCatalog, loadModelApiKey } from '@/lib/model-catalog';
@@ -7,7 +8,7 @@ import { resolveImageInput,ImageSelectionError } from '@/lib/storage/saved-image
 import { uploadUniqueImage } from '@/lib/storage/image-deduplication';
 import { runInputProblem } from '@/lib/run-input';
 export const maxDuration = 60;
-export async function GET(request:Request) {
+async function GETHandler(request:Request) {
   try {
     const {client} = await requireSuperadmin(); const params = new URL(request.url).searchParams; const chain = params.get('chain');
     const offset = Number(params.get('offset') ?? 0); if(!Number.isInteger(offset) || offset < 0 || offset > 100000) throw new HttpError(400,'Invalid page.');
@@ -17,7 +18,7 @@ export async function GET(request:Request) {
     return json({runs:await Promise.all(data.slice(0,10).map(run=>signRun(client,run as unknown as Run))),hasMore:data.length>10});
   } catch(error) { return errorResponse(error instanceof ImageSelectionError?new HttpError(error.status,error.message):error); }
 }
-export async function POST(request:Request) {
+async function POSTHandler(request:Request) {
   try {
     checkOrigin(request); const {client,user} = await requireSuperadmin();
     if(Number(request.headers.get('content-length')) > 4*1024*1024) throw new HttpError(413,'Upload an image smaller than 3 MB.');
@@ -48,3 +49,7 @@ export async function POST(request:Request) {
     return json({run:await loadRun(client,id)},201);
   } catch(error) { return errorResponse(error instanceof ImageSelectionError?new HttpError(error.status,error.message):error); }
 }
+
+export const GET = withStudioTelemetry('studio.runs', 'GET', 'request', GETHandler);
+
+export const POST = withStudioTelemetry('studio.runs', 'POST', 'request', POSTHandler);

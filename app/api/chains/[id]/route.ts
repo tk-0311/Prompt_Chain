@@ -1,6 +1,7 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, checkOrigin, HttpError } from '@/lib/server';
 import { uuidPattern } from '@/lib/domain';
-export async function DELETE(request: Request, context: {params:Promise<{id:string}>}) {
+async function DELETEHandler(request: Request, context: {params:Promise<{id:string}>}) {
   try {
     checkOrigin(request); const {client} = await requireSuperadmin(); const {id} = await context.params;
     if(!uuidPattern.test(id)) throw new HttpError(400,'Invalid chain.');
@@ -10,3 +11,5 @@ export async function DELETE(request: Request, context: {params:Promise<{id:stri
     return json({ok:true});
   } catch(error) { return errorResponse(error); }
 }
+
+export const DELETE = withStudioTelemetry('studio.chain', 'DELETE', 'request', DELETEHandler);

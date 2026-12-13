@@ -3,6 +3,7 @@ import { authenticatedClient } from './bearer-client';
 import { getSupabaseConfig } from './supabase-config';
 import { verifyServiceRequest } from './service-signature';
 import { HttpError } from './server';
+import { attachTelemetryClient } from './telemetry';
 
 export async function serviceIdentity(request: Request) {
   const limit = 4.2 * 1024 * 1024;
@@ -19,6 +20,7 @@ export async function serviceIdentity(request: Request) {
   let identity;
   try { identity = await authenticatedClient(url, key, token); }
   catch { throw new HttpError(401, 'Sign in again before generating captions.'); }
+  attachTelemetryClient(identity.client);
   let body: Record<string, unknown>;
   try { body = JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid request body.'); }
   if (!body || Array.isArray(body) || body.version !== 1) throw new HttpError(400, 'Unsupported Prompt Studio API version.');

@@ -1,7 +1,8 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, checkOrigin, json, errorResponse } from '@/lib/server';
 import { readDraftForm, draftPhoto, draftItem, readDraft, draftRpcError } from '@/lib/draft-server';
 
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   try {
     checkOrigin(request);
     const { client, user } = await requireSuperadmin();
@@ -15,3 +16,5 @@ export async function POST(request: Request) {
     return json({ item: await draftItem(client, await readDraft(client, data)) }, 201);
   } catch (error) { return errorResponse(error); }
 }
+
+export const POST = withStudioTelemetry('studio.drafts', 'POST', 'request', POSTHandler);

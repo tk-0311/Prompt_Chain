@@ -1,3 +1,4 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, checkOrigin, readJson, HttpError, json, errorResponse } from '@/lib/server';
 import { uuidPattern } from '@/lib/domain';
 import { draftRevision } from '@/lib/caption-drafts';
@@ -9,13 +10,13 @@ async function draftId(context: Context) {
   if (!uuidPattern.test(id)) throw new HttpError(400, 'Choose a saved draft.');
   return id;
 }
-export async function GET(_request: Request, context: Context) {
+async function GETHandler(_request: Request, context: Context) {
   try {
     const { client } = await requireSuperadmin();
     return json({ item: await draftItem(client, await readDraft(client, await draftId(context))) });
   } catch (error) { return errorResponse(error); }
 }
-export async function PUT(request: Request, context: Context) {
+async function PUTHandler(request: Request, context: Context) {
   try {
     checkOrigin(request);
     const { client, user } = await requireSuperadmin();
@@ -33,7 +34,7 @@ export async function PUT(request: Request, context: Context) {
     return json({ item: await draftItem(client, await readDraft(client, id)) });
   } catch (error) { return errorResponse(error); }
 }
-export async function DELETE(request: Request, context: Context) {
+async function DELETEHandler(request: Request, context: Context) {
   try {
     checkOrigin(request);
     const { client } = await requireSuperadmin();
@@ -49,3 +50,9 @@ export async function DELETE(request: Request, context: Context) {
     return json({ deleted: true });
   } catch (error) { return errorResponse(error); }
 }
+
+export const GET = withStudioTelemetry('studio.draft', 'GET', 'request', GETHandler);
+
+export const PUT = withStudioTelemetry('studio.draft', 'PUT', 'request', PUTHandler);
+
+export const DELETE = withStudioTelemetry('studio.draft', 'DELETE', 'request', DELETEHandler);

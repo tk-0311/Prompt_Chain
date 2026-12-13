@@ -1,3 +1,4 @@
+import { withStudioTelemetry, observeTelemetryError, observeTelemetryModel } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, checkOrigin, HttpError, readJson } from '@/lib/server';
 import { uuidPattern, buildPrompt, type Run, type Output, type Media } from '@/lib/domain';
 import { generateWithModel } from '@/lib/ai-provider';
@@ -6,7 +7,7 @@ import { resolveStepModel, validateModelInput } from '@/lib/models';
 import { uploadUniqueImage } from '@/lib/storage/image-deduplication';
 import { loadRun } from '@/lib/runs';
 export const maxDuration = 60;
-export async function POST(request:Request,context:{params:Promise<{id:string}>}) {
+async function POSTHandler(request:Request,context:{params:Promise<{id:string}>}) {
   try {
     checkOrigin(request); const {client,user} = await requireSuperadmin(); const {id} = await context.params;
     if(!uuidPattern.test(id)) throw new HttpError(400,'Invalid run.');
@@ -20,6 +21,7 @@ export async function POST(request:Request,context:{params:Promise<{id:string}>}
       if(error) throw new Error('Could not load previous step outputs.'); const outputs = prior as Output[];
       const images: Media[] = [...(step.include_image ? run.input_media : []),...(outputs.at(-1)?.media ?? [])].slice(0,3);
       const model = resolveStepModel(step, await loadModelCatalog(client));
+      observeTelemetryModel(model.model_id);
       validateModelInput(model, images.length > 0, step.output_type);
       const key = await loadModelApiKey(client, model);
       const imageData = await Promise.all(images.map(async media=> {
@@ -37,6 +39,7 @@ export async function POST(request:Request,context:{params:Promise<{id:string}>}
       const saved = await client.rpc('finish_prompt_chain_step',{p_run_id:id,p_token:run.lease_token,p_output:{text:result.text,media,duration_ms:Date.now()-started}});
       if(saved.error) throw new Error('Could not save this output. Refresh before retrying.');
     } catch(error) {
+      observeTelemetryError(error);
       const message = error instanceof Error ? error.message : 'The step could not be completed.';
       const failed = await client.from('prompt_chain_runs').update({status:'failed',error:message.slice(0,500),lease_token:null,lease_expires_at:null,updated_at:new Date().toISOString()}).eq('id',id).eq('lease_token',run.lease_token);
       if(failed.error) throw new HttpError(502,'Could not record this interruption. Refresh the run before retrying.');
@@ -44,3 +47,5 @@ export async function POST(request:Request,context:{params:Promise<{id:string}>}
     return json({run:await loadRun(client,id)});
   } catch(error) { return errorResponse(error); }
 }
+
+export const POST = withStudioTelemetry('studio.runs.advance', 'POST', 'ai', POSTHandler);

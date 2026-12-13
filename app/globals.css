@@ -124,6 +124,11 @@
 .generation-chain-panel > label { font-size: 12px; }
 .generation-chain-panel select { font-size: 13px; }
 .generation-chain-description { color: var(--muted); font-size: 11px; margin: 15px 0; overflow-wrap: anywhere; }
+.chain-identity { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 10px 0 12px; color: var(--muted); text-align: left; }
+.chain-identity > span:first-child { font-size: 9px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.chain-identity code { max-width: 100%; font: 11px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--ink); overflow-wrap: anywhere; user-select: text; }
+.chain-identity-unsaved { font-size: 11px; }
+.editor-heading > div:first-child { min-width: 0; }
 .generation-chain-facts { display: flex; flex-wrap: wrap; gap: 7px; }
 .generation-chain-facts > span { color: var(--muted); background: var(--subtle); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font-size: 9px; line-height: 1.5; }
 .generation-output-note { margin-top: 14px; color: var(--muted); font-size: 10px; line-height: 1.7; }

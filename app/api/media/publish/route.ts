@@ -1,8 +1,9 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, checkOrigin, readJson, HttpError, json, errorResponse } from '@/lib/server';
 import { parseDraftPublication } from '@/lib/draft-publication';
 import { humorProjectCaptionUrl } from '@/lib/humor-project';
 
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   try {
     checkOrigin(request);
     const { client } = await requireSuperadmin();
@@ -21,3 +22,5 @@ export async function POST(request: Request) {
     return json({ id: data, destination: 'humor_project_personal', url: humorProjectCaptionUrl(data, request.url, process.env.HUMOR_PROJECT_URL) });
   } catch (error) { return errorResponse(error); }
 }
+
+export const POST = withStudioTelemetry('studio.media.publish', 'POST', 'request', POSTHandler);

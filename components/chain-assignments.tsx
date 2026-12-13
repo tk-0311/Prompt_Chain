@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { captionChainProblem, type Assignment, type Surface } from '@/lib/assignments';
 import type { Chain } from '@/lib/domain';
 import type { CatalogModel } from '@/lib/models';
+import ChainId from './chain-id';
 
 type Props = {
   chains: Chain[];
@@ -150,11 +151,12 @@ export default function ChainAssignments({ chains, models, loading, onRefresh, o
                 {chains.map(chain => {
                   const reason = captionChainProblem(chain, models);
                   const shortReason = reason.length > 90 ? `${reason.slice(0, 87)}…` : reason;
-                  return <option key={chain.id} value={chain.id} disabled={!!reason} title={reason || undefined}>{chain.name}{reason ? ` — ${shortReason}` : ''}</option>;
+                  return <option key={chain.id} value={chain.id} disabled={!!reason} title={reason || undefined}>{chain.name} · {chain.id}{reason ? ` — ${shortReason}` : ''}</option>;
                 })}
               </select>
               <button type="button" className="primary small" onClick={() => apply(surface)} disabled={busy || !!saving || !loaded || !!loadError || !changed || !!problem} aria-label={`Apply selected chain to ${name}`}>{saving === surface ? 'Applying…' : 'Apply chain'}</button>
             </div>
+            {selected && <ChainId id={selected.id} />}
             <p id={`chain-assignment-help-${surface}`} className={`chain-assignment-help${problem ? ' chain-assignment-warning' : ''}`}>
               {busy ? 'Loading saved chains and model availability…' : problem || (changed ? 'Ready to apply. The current chain stays active until you apply.' : !chains.length ? 'Create a caption chain to connect this app.' : 'Choose an image-to-text caption chain with configured models.')}
             </p>

@@ -1,7 +1,8 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, HttpError } from '@/lib/server';
 import { CAPTION_MEDIA_PAGE_SIZE, parseCaptionMediaQuery, signCaptionMediaItem, type CaptionMediaRecord } from '@/lib/caption-media';
 
-export async function GET(request: Request) {
+async function GETHandler(request: Request) {
   try {
     const { client } = await requireSuperadmin();
     let filters;
@@ -29,3 +30,5 @@ export async function GET(request: Request) {
     return json({ items, hasMore: rows.length > CAPTION_MEDIA_PAGE_SIZE });
   } catch (error) { return errorResponse(error); }
 }
+
+export const GET = withStudioTelemetry('studio.media', 'GET', 'request', GETHandler);

@@ -31,7 +31,7 @@ test('captures each visible response in order without adding history or secrets 
   const { client, records } = fixture();
   const result = await withChainResponseHistory(client, catalog, chain, 'humor_project', capture =>
     runCaptionChain(catalog, chain, 'dry', image, async () => 'private-provider-key', () => {}, async (_model, _key, stage) => stage.final ? final : 'Visible image description.', capture));
-  assert.deepEqual(Object.keys(result).sort(), ['captions', 'model']);
+  assert.deepEqual(Object.keys(result).sort(), ['captions', 'imageDescription', 'model']);
   assert.equal(records.length, 1);
   assert.equal(records[0].p_surface, 'humor_project');
   assert.equal(records[0].p_status, 'completed');

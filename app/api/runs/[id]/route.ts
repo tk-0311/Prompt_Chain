@@ -1,10 +1,11 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, HttpError, checkOrigin, readJson } from '@/lib/server';
 import { uuidPattern } from '@/lib/domain';
 import { loadRun } from '@/lib/runs';
 import { parseRunChange, runChangeError } from '@/lib/run-management';
 type Context={params:Promise<{id:string}>};
 async function idFor(context:Context){const {id}=await context.params;if(!uuidPattern.test(id))throw new HttpError(400,'Invalid run.');return id;}
-export async function GET(_request:Request,context:Context) {
+async function GETHandler(_request:Request,context:Context) {
   try {const {client}=await requireSuperadmin();return json({run:await loadRun(client,await idFor(context))});}
   catch(error){return errorResponse(error);}
 }
@@ -20,5 +21,11 @@ async function change(request:Request,context:Context,deleting:boolean){
     return json(deleting?{deleted:true}:{run:await loadRun(client,id)});
   }catch(error){return errorResponse(error);}
 }
-export async function PUT(request:Request,context:Context){return change(request,context,false);}
-export async function DELETE(request:Request,context:Context){return change(request,context,true);}
+async function PUTHandler(request:Request,context:Context){return change(request,context,false);}
+async function DELETEHandler(request:Request,context:Context){return change(request,context,true);}
+
+export const GET = withStudioTelemetry('studio.run', 'GET', 'request', GETHandler);
+
+export const PUT = withStudioTelemetry('studio.run', 'PUT', 'request', PUTHandler);
+
+export const DELETE = withStudioTelemetry('studio.run', 'DELETE', 'request', DELETEHandler);

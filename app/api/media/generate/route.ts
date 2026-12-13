@@ -1,8 +1,9 @@
+import { withStudioTelemetry, observeTelemetryError, observeTelemetryModel } from '@/lib/telemetry';
 import { requireSuperadmin,checkOrigin,HttpError,json,errorResponse } from '@/lib/server';
 import { ChainFailure } from '@/lib/chain-diagnostics';
 import { uuidPattern,type Output,type Step } from '@/lib/domain';
 import { parseCaptionPromptChain } from '@/lib/chain-contract';
-import { resolveImageInput,ImageSelectionError } from '@/lib/storage/saved-images';
+import { resolveImageInput,assertImageInputUnchanged,ImageSelectionError } from '@/lib/storage/saved-images';
 import { loadModelCatalog,loadModelApiKey } from '@/lib/model-catalog';
 import { runCaptionChain } from '@/lib/caption-chain-runner';
 import { withChainResponseHistory } from '@/lib/chain-responses';
@@ -12,7 +13,7 @@ import { getCaptionImageDescription, saveCaptionImageDescription } from '@/lib/c
 import { imageFingerprint } from '@/lib/storage/image-deduplication';
 export const maxDuration=300;
 
-export async function POST(request:Request) {
+async function POSTHandler(request:Request) {
   try {
     checkOrigin(request);const {client,user}=await requireSuperadmin();
     if(Number(request.headers.get('content-length'))>4*1024*1024)throw new HttpError(413,'Choose an image up to 3 MB.');
@@ -31,16 +32,18 @@ export async function POST(request:Request) {
     if(!allowance.data)throw new HttpError(429,'Your daily caption-set allowance has been reached.');
     const catalog={models:await loadModelCatalog(client)};
     const active=chain.steps.filter(step=>step.enabled!==false);
-    const execution={...chain,steps:active.map((step,index)=>index===0&&input.trim()?{...step,prompt:`${step.prompt}\n\nStarting context (source material):\n<chain-input>\n${input.trim()}\n</chain-input>`}:step)};
     const responses:Output[]=[];
-    const result=await withChainResponseHistory(client,catalog,execution,'prompt_studio',capture=>runCaptionChain(catalog,execution,'all',
+    const result=await withChainResponseHistory(client,catalog,chain,'prompt_studio',capture=>runCaptionChain(catalog,chain,'all',
       cachedImageDescription?undefined:{mimeType:mime,base64:Buffer.from(bytes).toString('base64')},model=>loadModelApiKey(client,model),()=>{},undefined,
       (index,text,duration)=>{capture(index,text,duration);responses.push({position:index,title:active[index].title,model:active[index].model,text,media:[],duration_ms:duration});},
-      cachedImageDescription ?? undefined));
-    const image=photo.path?{path:photo.path}:await uploadUniqueImage(client,{bucket:'caption-images',userId:user.id,bytes,contentType:mime});
-    if(result.imageDescription) {
+      cachedImageDescription ?? undefined,input.trim()||undefined));
+    observeTelemetryModel(result.model);
+    await assertImageInputUnchanged(client,photo);
+    const reusePath=photo.path&&(cachedImageDescription||photo.path.split('/')[0].toLowerCase()===user.id.toLowerCase());
+    const image=reusePath?{path:photo.path!}:await uploadUniqueImage(client,{bucket:'caption-images',userId:user.id,bytes,contentType:mime});
+    if(!cachedImageDescription&&result.imageDescription) {
       try {
-        if(!await saveCaptionImageDescription(client,imageHash,image.path,result.imageDescription)) console.warn('[caption-image-description] Description skipped for a non-content-addressed image.');
+        if(!await saveCaptionImageDescription(client,imageHash,image.path,result.imageDescription,image.path===photo.path?photo.updatedAt:undefined)) console.warn('[caption-image-description] Description skipped because the saved image version changed or is unavailable.');
       } catch(error) {
         console.error('[caption-image-description] Cache write failed:',(error as {code?:string}).code??'unknown');
       }
@@ -57,5 +60,7 @@ export async function POST(request:Request) {
       if(signed.error||!signed.data?.signedUrl)throw new Error('Image unavailable');return signed.data.signedUrl;
     });
     return json({result:{chain:{id:chain.id,name:chain.name,revision:chain.revision},draft:item,responses}});
-  }catch(error){if(error instanceof ChainFailure)return json({error:error.message,failed_step:error.context},error.httpStatus);return errorResponse(error instanceof ImageSelectionError?new HttpError(error.status,error.message):error);}
+  }catch(error){observeTelemetryError(error);if(error instanceof ChainFailure)return json({error:error.message,failed_step:error.context},error.httpStatus);return errorResponse(error instanceof ImageSelectionError?new HttpError(error.status,error.message):error);}
 }
+
+export const POST = withStudioTelemetry('studio.media.generate', 'POST', 'ai', POSTHandler);

@@ -1,9 +1,10 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, checkOrigin, json, errorResponse, readJson, HttpError } from '@/lib/server';
 import { parseAssignment, captionChainProblem } from '@/lib/assignments';
 import { loadModelCatalog, loadModelApiKey } from '@/lib/model-catalog';
 import type { Chain } from '@/lib/domain';
 
-export async function GET() {
+async function GETHandler() {
   try {
     const { client } = await requireSuperadmin();
     const { data, error } = await client.from('prompt_chain_assignments').select('surface,chain_id,updated_at').order('surface');
@@ -11,7 +12,7 @@ export async function GET() {
     return json({ assignments: data });
   } catch (error) { return errorResponse(error); }
 }
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   try {
     checkOrigin(request); const { client } = await requireSuperadmin();
     let input;
@@ -35,3 +36,7 @@ export async function POST(request: Request) {
     return json({ assignment });
   } catch (error) { return errorResponse(error); }
 }
+
+export const GET = withStudioTelemetry('studio.assignments', 'GET', 'request', GETHandler);
+
+export const POST = withStudioTelemetry('studio.assignments', 'POST', 'request', POSTHandler);

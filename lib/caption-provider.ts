@@ -14,6 +14,18 @@ const captionsSchema = {
 export type CaptionStage = { timeoutMs?: number; prompt: string; image?: { mimeType: string; base64: string }; final: boolean; allStyles?: boolean; responseSchema?: Record<string, unknown>; responseSchemaName?: string };
 type ProviderRequest = { timeoutMs?: number; url: string; headers: Record<string, string>; body: Record<string, unknown> };
 
+function compactGeminiSourceSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(compactGeminiSourceSchema);
+  if (!value || typeof value !== 'object') return value;
+  // Gemini compiles structured output into a state machine. Repeating large
+  // UUID enums inside bounded nested arrays can exceed its complexity limit.
+  // Source prompts and strict source validators still enforce IDs and counts.
+  return Object.fromEntries(Object.entries(value).filter(([key, entry]) => key !== 'minItems' && key !== 'maxItems'
+    && !(key === 'enum' && Array.isArray(entry) && entry.length > 0
+      && entry.every(item => typeof item === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item))))
+    .map(([key, entry]) => [key, compactGeminiSourceSchema(entry)]));
+}
+
 export function buildProviderRequest(model: AiModel, key: string, stage: CaptionStage): ProviderRequest {
   const { prompt, image, final } = stage;
   const schema = stage.responseSchema ?? (stage.allStyles ? allCaptionOptionsSchema() : captionsSchema);
@@ -23,7 +35,9 @@ export function buildProviderRequest(model: AiModel, key: string, stage: Caption
     url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.model_id)}:generateContent`,
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: { contents: [{ role: 'user', parts: [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: image.mimeType, data: image.base64 } }] : [])] }],
-      generationConfig: { maxOutputTokens: final ? 4096 : 2048, ...(final ? { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema } } } : {}) } },
+      generationConfig: { maxOutputTokens: final ? 4096 : 2048, ...(final ? { responseFormat: { text: {
+        mimeType: 'APPLICATION_JSON', schema: schemaName === 'source_concepts' ? compactGeminiSourceSchema(schema) : schema,
+      } } } : {}) } },
   };
   if (model.provider === 'openai') return {
     url: 'https://api.openai.com/v1/responses', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },

@@ -4,7 +4,7 @@ import type { CaptionPromptChain } from './prompt-chain';
 
 export type FailurePhase = 'input_validation' | 'chain_configuration' | 'credentials' | 'provider_request' | 'provider_response' | 'output_validation' | 'image_upload' | 'draft_save';
 export type ChainFailureContext = {
-  surface?: 'admin_panel' | 'humor_project'; phase: FailurePhase;
+  surface?: 'admin_panel' | 'humor_project' | 'prompt_studio'; phase: FailurePhase;
   stepId?: string; stepIndex?: number; stepCount?: number; stepPosition?: number;
   stepTitle?: string; stepDurationMs?: number; provider?: AiModel['provider']; includeImage?: boolean;
 };
@@ -21,13 +21,13 @@ export class ChainFailure extends ProviderError {
 
 export function stepFailure(
   chain: CaptionPromptChain, index: number, phase: FailurePhase, message: string,
-  model?: AiModel, status?: number, startedAt?: number,
+  model?: AiModel, status?: number, startedAt?: number, now = Date.now,
 ): ChainFailure {
   const step = chain.steps[index];
   return new ChainFailure(message, { phase, stepId: step?.id, stepIndex: index + 1,
     stepCount: chain.steps.length, stepPosition: (step?.position ?? index) + 1,
     stepTitle: step?.title, provider: model?.provider, includeImage: step?.include_image,
-    ...(startedAt === undefined ? {} : { stepDurationMs: Math.min(120000, Math.max(0, Date.now() - startedAt)) }),
+    ...(startedAt === undefined ? {} : { stepDurationMs: Math.min(3600000, Math.max(0, now() - startedAt)) }),
   }, model?.model_id, status);
 }
 

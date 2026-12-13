@@ -8,6 +8,7 @@ import type { Chain, Run, Step } from '@/lib/domain';
 import { resolveStepModel, type CatalogModel } from '@/lib/models';
 import GenerationForm from './generation-form';
 import RunCard from './run-card';
+import ChainId from './chain-id';
 
 type Props = {
   initialFormat?: 'caption'|'chain';
@@ -54,7 +55,8 @@ export default function GenerateMedia({ initialFormat, onRunChanged, onRunDelete
         <div className="generation-inputs">
           <section className="panel generation-chain-panel" aria-labelledby="generation-chain-heading">
             <div className="generation-panel-heading"><div className="section-label">YOUR GENERATION SETUP</div><button className="text-button" type="button" onClick={() => onEdit(selected)} disabled={busy || loading}>Edit chain ↗</button></div>
-            <label htmlFor="generation-chain-select" id="generation-chain-heading">Prompt chain<select id="generation-chain-select" value={selected.id} disabled={busy || loading} onChange={event => onSelect(event.target.value)}>{chains.map(chain => <option key={chain.id} value={chain.id}>{chain.name}</option>)}</select></label>
+            <label htmlFor="generation-chain-select" id="generation-chain-heading">Prompt chain<select id="generation-chain-select" value={selected.id} disabled={busy || loading} onChange={event => onSelect(event.target.value)}>{chains.map(chain => <option key={chain.id} value={chain.id}>{chain.name} · {chain.id}</option>)}</select></label>
+            <ChainId id={selected.id} />
             <p className="generation-chain-description">{selected.description || 'Run these saved prompts in order, using each response in the steps that follow.'}</p>
             <div className="generation-chain-facts"><span>{active.length} active {active.length === 1 ? 'step' : 'steps'}</span><span>{needsImage ? 'Source image required' : 'No source image needed'}</span><span>{format==='caption'?'Photo + nine caption options':requestsImages ? supportedImageOutput ? 'Image + text output' : 'Image output needs attention' : 'Text output'}</span></div>
             <p className="generation-output-note">{requestsImages ? supportedImageOutput ? 'This chain requests image output from a model with verified image generation support.' : 'This chain requests image output, but its selected models do not have verified image generation support. Edit the chain before generating.' : 'This chain produces text responses, such as descriptions and captions. Reading a source photo does not mean generating an image.'}</p>

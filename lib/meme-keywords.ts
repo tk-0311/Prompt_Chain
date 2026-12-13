@@ -1,3 +1,4 @@
+import { observeTelemetryModel, observeTelemetryError } from './telemetry';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseCaptionPromptChain, UUID } from './chain-contract';
 import { imageMime } from './gemini';
@@ -97,6 +98,7 @@ export async function classifyMemeKeywords(client: SupabaseClient, input: MemeKe
     .map(step => models.find(item => item.id === step.model_id))
     .find((item): item is AiModel => !!item && modelCapabilities(item).image_input === true);
   if (!model) throw new MemeKeywordError(503, 'The caption chain needs a verified image-capable model for keyword assignment.');
+  observeTelemetryModel(model.model_id);
   validateModelInput(model, true, 'text');
   const allowance = await client.rpc('claim_meme_keyword_attempt');
   if (allowance.error || typeof allowance.data !== 'boolean') {
@@ -118,7 +120,8 @@ Active keyword catalog (JSON data): ${JSON.stringify(catalog)}`;
       prompt, image: input.image, final: true, timeoutMs: 25000,
       responseSchema: memeKeywordSchema(catalog), responseSchemaName: 'meme_keywords',
     });
-  } catch {
+  } catch (error) {
+    observeTelemetryError(error);
     throw new MemeKeywordError(502, 'Automatic keyword assignment could not finish. Your meme has not been published; please retry.');
   }
   return parseMemeKeywordIds(output, catalog);

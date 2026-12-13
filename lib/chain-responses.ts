@@ -33,6 +33,8 @@ export async function withChainResponseHistory<T>(
       if (!step) return;
       step.status = 'completed';
       step.response = response.slice(0, 100000);
+      // Response-history RPC has its own established 120-second per-step bound.
+      // Operations v4 records the full request duration separately.
       step.durationMs = Math.min(120000, Math.max(0, Math.round(durationMs)));
     });
   } catch (error) {
@@ -42,7 +44,8 @@ export async function withChainResponseHistory<T>(
       ? steps[error.context.stepIndex - 1] : undefined;
     if (step) {
       step.status = 'failed';
-      step.durationMs ??= error instanceof ChainFailure ? error.context.stepDurationMs ?? null : null;
+      step.durationMs ??= error instanceof ChainFailure && error.context.stepDurationMs !== undefined
+        ? Math.min(120000, error.context.stepDurationMs) : null;
     }
     throw error;
   } finally {

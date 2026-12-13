@@ -1,7 +1,8 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, HttpError } from '@/lib/server';
 import { appResponseSummarySelect, parseAppResponseId, type AppResponseRun } from '@/lib/app-responses';
 
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+async function GETHandler(_request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const { client } = await requireSuperadmin();
     const { id: requestedId } = await context.params;
@@ -15,3 +16,5 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     return json({ run: data as unknown as AppResponseRun });
   } catch (error) { return errorResponse(error); }
 }
+
+export const GET = withStudioTelemetry('studio.response', 'GET', 'request', GETHandler);

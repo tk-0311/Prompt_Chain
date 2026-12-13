@@ -35,5 +35,7 @@ test('caption requests accept image bytes and a chain revision, never caller pro
   assert.ok(parsed.image);
   assert.equal(parsed.image.mimeType, 'image/png');
   assert.equal(captionRequest({ ...input, image: undefined, cached_image_description: 'A cat on a desk.' }).cachedImageDescription, 'A cat on a desk.');
+  assert.equal(captionRequest({ ...input, source_context: '  A campus event on Friday.  ' }).sourceContext, 'A campus event on Friday.');
+  for (const context of ['', '  ', 12, 'x'.repeat(10001)]) assert.throws(() => captionRequest({ ...input, source_context: context }), /source context/);
   for (const changed of [{ ...input, steps: [] }, { ...input, prompt: 'Arbitrary prompt' }, { ...input, api_base_url: 'https://attacker.example.org' }, { ...input, image: { ...input.image, mime_type: 'image/jpeg' } }, { ...input, image: { mime_type: 'image/png', base64: 'not base64' } }, { ...input, image_hash: 'bad' }, { ...input, image_hash: '0'.repeat(64) }]) assert.throws(() => captionRequest(changed));
 });

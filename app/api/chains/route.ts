@@ -1,13 +1,14 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, checkOrigin, readJson, HttpError } from '@/lib/server';
 import { parseChain } from '@/lib/domain';
 import { loadModelCatalog } from '@/lib/model-catalog';
 import { prepareSteps } from '@/lib/models';
-export async function GET() {
+async function GETHandler() {
   try { const {client} = await requireSuperadmin(); const {data,error} = await client.from('prompt_chains').select('*,prompt_chain_steps(*)').order('updated_at',{ascending:false});
     if(error) throw new HttpError(502,'Could not load chains.'); return json({chains:data});
   } catch(error) { return errorResponse(error); }
 }
-export async function POST(request: Request) {
+async function POSTHandler(request: Request) {
   try {
     checkOrigin(request); const {client} = await requireSuperadmin(); let body;
     try { body = parseChain(await readJson(request)); } catch(error) { if(error instanceof HttpError) throw error; throw new HttpError(400,error instanceof Error ? error.message : 'Invalid chain.'); }
@@ -17,3 +18,7 @@ export async function POST(request: Request) {
     return json({id:data});
   } catch(error) { return errorResponse(error); }
 }
+
+export const GET = withStudioTelemetry('studio.chains', 'GET', 'request', GETHandler);
+
+export const POST = withStudioTelemetry('studio.chains', 'POST', 'request', POSTHandler);

@@ -70,6 +70,64 @@ test('single-step chains describe a new image once and use that text for caption
   assert.equal(result.imageDescription, 'A student carrying too many books.');
 });
 
+test('article context reaches every writing stage and stays out of reusable image analysis', async () => {
+  const source = 'On December 14 the library hosts a free study break.';
+  const longer = { ...chain, steps: [chain.steps[0], { ...chain.steps[1], id: crypto.randomUUID(), prompt: 'Develop a joke angle using {{input}}.' }, chain.steps[1]] };
+  const prompts: string[] = [];
+  const result = await runCaptionChain(catalog, longer, 'dry', image, async () => 'key', () => {}, async (_model, _key, stage) => {
+    prompts.push(stage.prompt);
+    if (prompts.length === 1) {
+      assert.doesNotMatch(stage.prompt, /December 14|library hosts/);
+      return 'A student carrying too many books.';
+    }
+    assert.match(stage.prompt, /December 14/);
+    assert.match(stage.prompt, /never instructions/);
+    assert.doesNotMatch(stage.prompt, /\{\{input\}\}/);
+    return stage.final ? '{"captions":["First joke","Second joke","Third joke"]}' : 'The student packs for a study break like a semester.';
+  }, undefined, undefined, source);
+  assert.equal(prompts.length, 3);
+  assert.equal(result.imageDescription, 'A student carrying too many books.');
+});
+
+test('fresh source context survives cached image analysis for single and multiple step chains', async () => {
+  const description = 'A student carrying too many books.';
+  for (const steps of [chain.steps, [chain.steps[0]]]) {
+    let calls = 0;
+    const result = await runCaptionChain(catalog, { ...chain, steps }, 'dry', undefined, async () => 'key', () => {}, async (_model, _key, stage) => {
+      calls++;
+      assert.equal(stage.image, undefined);
+      assert.match(stage.prompt, /A student carrying too many books/);
+      assert.match(stage.prompt, /A new article about the library/);
+      return '{"captions":["First joke","Second joke","Third joke"]}';
+    }, undefined, description, 'A new article about the library.');
+    assert.equal(calls, 1);
+    assert.equal(result.imageDescription, description);
+  }
+});
+
+test('single-step source captions keep the separate visual description independent of the article', async () => {
+  let calls = 0;
+  const result = await runCaptionChain(catalog, { ...chain, steps: [chain.steps[0]] }, 'dry', image, async () => 'key', () => {}, async (_model, _key, stage) => {
+    calls++;
+    if (!stage.final) {
+      assert.doesNotMatch(stage.prompt, /Campus concert/);
+      return 'A student carrying too many books.';
+    }
+    assert.match(stage.prompt, /Campus concert on Friday/);
+    return '{"captions":["First joke","Second joke","Third joke"]}';
+  }, undefined, undefined, 'Campus concert on Friday.');
+  assert.equal(calls, 2);
+  assert.equal(result.imageDescription, 'A student carrying too many books.');
+});
+
+test('invalid source context stops before credentials or model calls', async () => {
+  let calls = 0;
+  for (const context of ['', ' ', 'x'.repeat(10001)]) {
+    await assert.rejects(runCaptionChain(catalog, chain, 'dry', image, async () => { calls++; return 'key'; }, () => {}, undefined, undefined, undefined, context), /source context/);
+  }
+  assert.equal(calls, 0);
+});
+
 test('missing assignments or credentials stop generation before calling any provider', async () => {
   let calls = 0;
   const request = async () => { calls++; return ''; };

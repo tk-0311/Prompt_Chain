@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { serviceHeaders } from '../lib/service-signature';
 import { createServerClient } from '@supabase/ssr';
 import { encryptApiKey } from '../lib/api-key-crypto';
+import { createHash } from 'node:crypto';
 
 test('production service routes verify app signatures, user sessions, surface access, quotas and credential preflight', async () => {
   const secret = 'ab'.repeat(32); const userId = crypto.randomUUID(); const modelId = crypto.randomUUID(); const chainId = crypto.randomUUID(); const stepId = crypto.randomUUID();
@@ -125,6 +126,8 @@ test('production service routes verify app signatures, user sessions, surface ac
       else { assignmentWrites++; current.chain_id = body.p_chain_id; current.updated_at = '2026-11-04T23:37:32.123457+00:00'; data = current; }
     }
     else if (url.pathname === '/rest/v1/rpc/get_prompt_chain_for_surface') { if (body.p_surface === 'admin_panel' && role !== 'admin') { response.statusCode = 403; data = { code: '42501', message: 'Admin required' }; } else data = chain; }
+    else if (url.pathname === '/rest/v1/rpc/is_admin') data = role === 'admin';
+    else if (url.pathname === '/rest/v1/rpc/admin_get_source_chain') { assert.equal(body.p_chain_id, chainId); data = chain; }
     else if (url.pathname === '/rest/v1/rpc/claim_caption_attempt') data = allowed;
     else if (url.pathname === '/rest/v1/rpc/record_caption_chain_run') { records++; assert.equal(request.headers.authorization, 'Bearer fixture-user'); data = null; }
     else if (url.pathname === '/rest/v1/ai_models') { modelReads++; const metadata = { id: modelId, name: 'Gemini', provider: 'gemini' as const, model_id: 'gemini-3.6-flash', api_base_url: null }; const model = { ...metadata, has_api_key: credentialsReady, encrypted_api_key: credentialsReady ? encryptApiKey('fixture-provider-key', metadata, secret) : null }; data = url.searchParams.has('id') ? model : [model]; }
@@ -136,7 +139,8 @@ test('production service routes verify app signatures, user sessions, surface ac
   const base = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], { env: { ...process.env, SUPABASE_URL: `http://127.0.0.1:${upstream}`, SUPABASE_PUBLISHABLE_KEY: 'fixture-key', APP_URL: base, AI_MODEL_ENCRYPTION_KEY: secret, GEMINI_API_KEY: '', OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', XAI_API_KEY: '', GROK_API_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = ''; child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
-  const body = { version: 1, surface: 'humor_project', chain_id: chainId, revision: 1, style: 'all', image: { mime_type: 'image/png', base64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64') } };
+  const imageBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+  const body = { version: 1, surface: 'humor_project', chain_id: chainId, revision: 1, style: 'all', image_hash: createHash('sha256').update(imageBytes).digest('hex'), image: { mime_type: 'image/png', base64: imageBytes.toString('base64') } };
   const send = (path: string, value: unknown, token = 'fixture-user') => { const raw = JSON.stringify(value); return fetch(base + path, { method: 'POST', headers: serviceHeaders(path, raw, token, secret), body: raw }); };
   try {
     let ready = false; for (let i = 0; i < 100; i++) { try { await fetch(base + '/api/v1/catalog'); ready = true; break; } catch { if (child.exitCode !== null) throw new Error(output); await new Promise(resolve => setTimeout(resolve, 50)); } } assert.ok(ready, output);
@@ -150,6 +154,40 @@ test('production service routes verify app signatures, user sessions, surface ac
     const missing = await send(path, body); const failure = await missing.json(); assert.equal(missing.status, 503); assert.equal(failure.failed_step.phase, 'credentials'); assert.equal(failure.failed_step.stepId, stepId); assert.equal(records, 1);
     assert.equal((await send('/api/v1/catalog', { version: 1 })).status, 403); role = 'admin';
     const response = await send('/api/v1/catalog', { version: 1 }); const catalog = await response.json(); assert.equal(response.status, 200); assert.equal(catalog.models[0].capabilities.image_input, true); assert.equal(catalog.models[0].configured, false); assert.doesNotMatch(JSON.stringify(catalog), /encrypted_api_key|fixture-user|ab{10}/);
+    const sourcePath = '/api/v1/source-captions';
+    const sourceBody = { version: 1, image_hash: body.image_hash, chain_id: chainId, revision: 1, style: 'all', image: body.image, source_context: 'A free library study break on Friday.' };
+    assert.equal((await fetch(base + sourcePath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sourceBody) })).status, 401);
+    assert.equal((await send(sourcePath, sourceBody, 'invalid')).status, 401);
+    const readsBeforeSource = modelReads;
+    role = 'user'; assert.equal((await send(sourcePath, sourceBody)).status, 403); role = 'admin';
+    assert.equal((await send(sourcePath, { ...sourceBody, prompt: 'override saved prompt' })).status, 400);
+    assert.equal((await send(sourcePath, { ...sourceBody, revision: 2 })).status, 409);
+    allowed = false; assert.equal((await send(sourcePath, sourceBody)).status, 429); allowed = true;
+    assert.equal(modelReads, readsBeforeSource, 'source access, input, revision and allowance checks precede model access');
+    const sourceMissing = await send(sourcePath, sourceBody); const sourceFailure = await sourceMissing.json();
+    assert.equal(sourceMissing.status, 503); assert.equal(sourceFailure.failed_step.phase, 'credentials');
+    assert.equal(records, 2);
+    const descriptionPath = '/api/v1/image-description';
+    const descriptionBody = { version: 1, image: body.image };
+    assert.equal((await fetch(base + descriptionPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(descriptionBody) })).status, 401);
+    assert.equal((await send(descriptionPath, descriptionBody, 'invalid')).status, 401);
+    role = 'user'; assert.equal((await send(descriptionPath, descriptionBody)).status, 403); role = 'admin';
+    assert.equal((await send(descriptionPath, { ...descriptionBody, model: 'override' })).status, 400);
+    const descriptionMissing = await send(descriptionPath, descriptionBody);
+    assert.equal(descriptionMissing.status, 503);
+    assert.match((await descriptionMissing.json()).error, /Gemini 3.1 Flash-Lite/);
+    const suggestionsPath = '/api/v1/source-suggestions';
+    const suggestionsBody = { version: 1, source_context: 'A free campus study break on Friday.', templates: [{ id: savedPhotoId, description: 'Two astronauts looking at Earth.' }] };
+    assert.equal((await fetch(base + suggestionsPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(suggestionsBody) })).status, 401);
+    assert.equal((await send(suggestionsPath, suggestionsBody, 'invalid')).status, 401);
+    const readsBeforeSuggestions = modelReads;
+    role = 'user'; assert.equal((await send(suggestionsPath, suggestionsBody)).status, 403); role = 'admin';
+    assert.equal((await send(suggestionsPath, { ...suggestionsBody, prompt: 'override' })).status, 400);
+    allowed = false; assert.equal((await send(suggestionsPath, suggestionsBody)).status, 429); allowed = true;
+    assert.equal(modelReads, readsBeforeSuggestions, 'suggestion input/access/quota checks precede model access');
+    const suggestionsMissing = await send(suggestionsPath, suggestionsBody);
+    assert.equal(suggestionsMissing.status, 503);
+    assert.match((await suggestionsMissing.json()).error, /Gemini 3.1 Flash-Lite/);
     // Interactive management remains cookie-authenticated and superadmin-only.
     assert.equal((await fetch(base + '/api/assignments')).status, 401);
     const jar = new Map<string, string>();

@@ -1,7 +1,8 @@
+import { withStudioTelemetry } from '@/lib/telemetry';
 import { requireSuperadmin, json, errorResponse, HttpError } from '@/lib/server';
 import { APP_RESPONSE_PAGE_SIZE, appResponseSummarySelect, parseAppResponseQuery, type AppResponseSummary } from '@/lib/app-responses';
 
-export async function GET(request: Request) {
+async function GETHandler(request: Request) {
   try {
     const { client } = await requireSuperadmin();
     let filters;
@@ -17,3 +18,5 @@ export async function GET(request: Request) {
     return json({ runs: runs.slice(0, APP_RESPONSE_PAGE_SIZE), hasMore: runs.length > APP_RESPONSE_PAGE_SIZE });
   } catch (error) { return errorResponse(error); }
 }
+
+export const GET = withStudioTelemetry('studio.responses', 'GET', 'request', GETHandler);
