@@ -14,6 +14,7 @@ async function POSTHandler(request: Request) {
     try { body = parseChain(await readJson(request)); } catch(error) { if(error instanceof HttpError) throw error; throw new HttpError(400,error instanceof Error ? error.message : 'Invalid chain.'); }
     try { body.steps = prepareSteps(body.steps, await loadModelCatalog(client)); } catch (error) { throw new HttpError(400, error instanceof Error ? error.message : 'Check the selected models.'); }
     const {data,error} = await client.rpc('save_prompt_chain', {p_id:body.id,p_revision:body.revision,p_name:body.name,p_description:body.description,p_steps:body.steps});
+    if (error?.code === '40001' && error.details === 'prompt_studio_model_changed') throw new HttpError(409, 'The selected model changed. Refresh models before saving.');
     if(error) throw new HttpError(error.code === '40001' ? 409 : 400,error.code === '40001' ? 'This chain changed in another tab. Reload it before saving.' : 'Could not save this chain. Check its steps and try again.');
     return json({id:data});
   } catch(error) { return errorResponse(error); }

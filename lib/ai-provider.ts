@@ -3,6 +3,7 @@ import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { compatibleBaseUrl, validateModelInput, type AiModel } from './models';
 import { generate, type ImageData } from './gemini';
+import { providerStepCost, type StepCost } from './run-cost';
 
 export class ProviderError extends Error {
   constructor(message: string, public status?: number) { super(message); }
@@ -86,10 +87,12 @@ async function customRequest(config: ProviderRequest): Promise<{ status: number;
   });
 }
 
-export async function generateWithModel(model: AiModel, key: string, prompt: string, images: ImageData[], outputType: 'text' | 'image', transport: typeof fetch = fetch) {
+export async function generateWithModel(model: AiModel, key: string, prompt: string, images: ImageData[], outputType: 'text' | 'image', transport: typeof fetch = fetch, onCost?: (cost: StepCost | null) => void) {
   validateModelInput(model, images.length > 0, outputType);
   if (!key) throw new Error(`${model.name} needs an API key.`);
-  if (model.provider === 'gemini') return generate(model.model_id, key, prompt, images, outputType, transport);
+  const requestedAt = new Date();
+  if (model.provider === 'gemini') return generate(model.model_id, key, prompt, images, outputType, transport,
+    onCost && (body => onCost(providerStepCost(model, body, outputType, requestedAt))));
   const config = buildProviderRequest(model, key, prompt, images);
   let status: number; let body: unknown;
   try {
@@ -113,5 +116,6 @@ export async function generateWithModel(model: AiModel, key: string, prompt: str
       : 'The provider rejected this request. Check the model ID, account access, and supported inputs.';
     throw new ProviderError(message, status);
   }
+  onCost?.(providerStepCost(model, body, outputType, requestedAt));
   return { text: parseProviderText(model.provider, body), media: [] };
 }

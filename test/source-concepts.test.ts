@@ -71,6 +71,27 @@ test('caption alternatives are explicitly requested separately from the one-fiel
   assert.equal(Object.hasOwn(schema.properties, 'lines'), false);
 });
 
+test('fresh compatibility-first requests transport bounded optional recent-use counts', () => {
+  const recentTemplates = [{ ...templates[0], recent_use_count: 2147483647 }, { ...templates[1], recent_use_count: 0 }, templates[2]];
+  const compatible = sourceConceptRequest({ ...body, image_selection: 'compatibility_first', templates: recentTemplates });
+  assert.equal(compatible.imageSelection, 'compatibility_first');
+  assert.equal(JSON.parse(compatible.startingInput).image_selection, 'compatibility_first');
+  assert.deepEqual(JSON.parse(compatible.startingInput).templates, recentTemplates);
+  assert.throws(() => sourceConceptRequest({ ...body, templates: recentTemplates }), SourceConceptError);
+  for (const recent_use_count of [-1, 1.5, 2147483648, null, '0', undefined]) {
+    assert.throws(() => sourceConceptRequest({ ...body, image_selection: 'compatibility_first', templates: [{ ...templates[0], recent_use_count }] }), SourceConceptError);
+  }
+  for (const image_selection of [true, 'latest_first', null, undefined]) {
+    assert.throws(() => sourceConceptRequest({ ...body, image_selection }), SourceConceptError);
+  }
+  const caption = { template_id: templates[0].id, caption: 'Existing caption.' };
+  const fixed = { ...body, caption_metadata: true, caption_options_per_image: 3, templates: [templates[0]] };
+  for (const options of [{ existing_captions: [caption] }, { seed_captions: [caption] }]) {
+    assert.doesNotThrow(() => sourceConceptRequest({ ...fixed, ...options }));
+    assert.throws(() => sourceConceptRequest({ ...fixed, ...options, image_selection: 'compatibility_first' }), SourceConceptError);
+  }
+});
+
 test('the complete starting JSON is capped at 32,000 characters even when individual fields fit', () => {
   assert.throws(() => sourceConceptRequest({ ...body, source_context: JSON.stringify({ kind: 'article', body: 'x'.repeat(9000) }), templates: templates.map(template => ({ ...template, description: 'x'.repeat(9000) })) }), /32,000/);
 });
@@ -190,6 +211,95 @@ test('the three saved stages produce three caption alternatives per image only w
   assert.equal(calls, 3); assert.equal(result.options.length, 3);
   assert.ok(result.options.every(option => 'caption_options' in option && option.caption_options.length === 3));
   assert.equal(f.histories[0].p_status, 'completed'); assert.equal(f.calls.includes('claim_caption_attempt'), false);
+});
+
+test('compatibility-first structures the shortlist and allows the final step to keep only its strongest match', async () => {
+  const f = fixture();
+  const compatible = sourceConceptRequest({ ...body, image_selection: 'compatibility_first', caption_options_per_image: 3,
+    templates: templates.map((template, index) => ({ ...template, recent_use_count: index })) });
+  const available = alternatives().options;
+  let calls = 0;
+  const result = await generateSourceConcepts(f.client, compatible, { ...dependencies, request: async (_model, _key, stage) => {
+    assert.match(stage.prompt, /Library study break/);
+    assert.match(stage.prompt, /A distracted student beside a pile of books/);
+    assert.match(stage.prompt, /"recent_use_count":1/);
+    if (++calls === 1) {
+      assert.equal(stage.final, false);
+      assert.equal(stage.responseSchema, undefined);
+      return '{"fact":"The library hosts a free study break."}';
+    }
+    assert.equal(stage.final, true);
+    assert.equal(stage.responseSchemaName, 'source_concepts');
+    assert.match(stage.prompt, /recent_use_count only to prefer a less-used image between similarly strong matches/);
+    assert.match(stage.prompt, /overrides any instructions above to fill three image slots/);
+    const schema = stage.responseSchema as ReturnType<typeof sourceConceptSchema>;
+    assert.deepEqual(schema.properties.recommended_template_id, { type: 'string' });
+    assert.equal(schema.properties.options.minItems, 0);
+    assert.deepEqual(schema.properties.options.items.properties.caption_options, { type: 'array', minItems: 3, maxItems: 3, items: { type: 'string' } });
+    if (calls === 2) {
+      assert.deepEqual(schema.properties.options.items.properties.template_id.enum, templates.map(template => template.id));
+      return JSON.stringify({ recommended_template_id: available[1].template_id, options: available.slice(1) });
+    }
+    assert.deepEqual(schema.properties.options.items.properties.template_id.enum, templates.slice(1).map(template => template.id));
+    assert.match(stage.prompt, /You may drop weak candidates/);
+    return JSON.stringify({ recommended_template_id: available[1].template_id, options: [available[1]] });
+  } });
+  assert.equal(calls, 3);
+  assert.deepEqual(result.options, [available[1]]);
+});
+
+test('compatibility-first rejects invalid shortlists and stops the final stage from adding an original but unshortlisted image', async () => {
+  const compatible = sourceConceptRequest({ ...body, image_selection: 'compatibility_first' });
+  const valid = concepts().options;
+  for (const failure of [2, 3]) {
+    const f = fixture();
+    let calls = 0;
+    await assert.rejects(generateSourceConcepts(f.client, compatible, { ...dependencies, request: async () => {
+      if (++calls === 1) return '{"brief":"Source facts"}';
+      if (calls === failure) {
+        const invalid = calls === 2 ? { ...valid[1], template_id: crypto.randomUUID() } : valid[0];
+        return JSON.stringify({ recommended_template_id: invalid.template_id, options: [invalid] });
+      }
+      return JSON.stringify({ recommended_template_id: valid[1].template_id, options: [valid[1]] });
+    } }), error => error instanceof ChainFailure && error.context.phase === 'output_validation' && error.context.stepIndex === failure);
+    assert.equal(calls, failure);
+  }
+});
+
+test('compatibility-first no-match at either selection stage surfaces a safe 422 without any extra model call', async () => {
+  const compatible = sourceConceptRequest({ ...body, image_selection: 'compatibility_first' });
+  const candidate = concepts().options[1];
+  for (const failure of [2, 3]) {
+    for (const response of [{ recommended_template_id: 'no_match', options: [] }, { error: 'no_compatible_templates' }]) {
+      const f = fixture();
+      let calls = 0;
+      await assert.rejects(generateSourceConcepts(f.client, compatible, { ...dependencies, request: async () => {
+        if (++calls === 1) return '{"brief":"Source facts"}';
+        if (calls === failure) return JSON.stringify(response);
+        return JSON.stringify({ recommended_template_id: candidate.template_id, options: [candidate] });
+      } }), error => error instanceof SourceConceptStepError && error.httpStatus === 422 && error.context.stepIndex === failure
+        && error.message.startsWith('No suitable saved image matched this source.'));
+      assert.equal(calls, failure);
+      assert.equal(f.histories[0].p_status, 'failed');
+      assert.equal(f.histories[0].p_steps[failure - 1].response, JSON.stringify(response));
+    }
+  }
+});
+
+test('a single-step compatibility-first chain chooses from the original catalog', async () => {
+  const f = fixture({ configured: { ...chain, steps: chain.steps.slice(0, 1) } });
+  const candidate = concepts().options[2];
+  let calls = 0;
+  const result = await generateSourceConcepts(f.client, sourceConceptRequest({ ...body, image_selection: 'compatibility_first' }), {
+    ...dependencies, request: async (_model, _key, stage) => {
+      calls++;
+      assert.match(stage.prompt, /Review the supplied templates/);
+      assert.doesNotMatch(stage.prompt, /Use only these shortlisted IDs/);
+      return JSON.stringify({ recommended_template_id: candidate.template_id, options: [candidate] });
+    },
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(result.options, [candidate]);
 });
 
 test('disabled vision steps neither run nor require model credentials and active history keeps original positions', async () => {

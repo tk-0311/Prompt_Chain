@@ -9,7 +9,7 @@ export async function loadModelApiKey(client: SupabaseClient, model: AiModel): P
   if (error || !data) throw new Error(`Could not load credentials for ${model.name}. Refresh the model catalog.`);
   if (data.provider !== model.provider || data.model_id !== model.model_id || (data.api_base_url ?? null) !== (model.api_base_url ?? null)) throw new Error('This model changed. Refresh the catalog and start a new run.');
   const key = data.encrypted_api_key ? decryptApiKey(data.encrypted_api_key, model) : environmentKey(model);
-  if (!key) throw new Error(`${model.name} needs an API key. Add it in HP Admin Panel’s Models page or configure its provider key in Vercel.`);
+  if (!key) throw new Error(`${model.name} needs an API key. Add it in Models & providers or configure its provider key in Vercel.`);
   return key;
 }
 export async function loadModelCatalog(client: SupabaseClient) {
@@ -24,10 +24,17 @@ export async function loadModelCatalog(client: SupabaseClient) {
 }
 export async function catalogForEditor(client: SupabaseClient) {
   const models = await loadModelCatalog(client);
-  const catalog: CatalogModel[] = await Promise.all(models.map(async model => {
-    try { await loadModelApiKey(client, model); return { ...model, capabilities: modelCapabilities(model), configured: true }; }
-    catch (error) { return { ...model, capabilities: modelCapabilities(model), configured: false, configuration_error: error instanceof Error ? error.message : 'Model credentials are unavailable.' }; }
-  }));
+  const catalog = await Promise.all(models.map(model => describeCatalogModel(client, model)));
   const preferred = catalog.find(m => m.provider === 'gemini' && m.model_id === process.env.GEMINI_MODEL && m.configured) || catalog.find(m => m.configured) || catalog[0];
   return { models: catalog, defaultModel: preferred?.id ?? '', configured: catalog.some(m => m.configured) };
+}
+
+export async function describeCatalogModel(client: SupabaseClient, model: AiModel): Promise<CatalogModel> {
+  const safeModel = { ...publicModel(model), capabilities: modelCapabilities(model) };
+  try {
+    await loadModelApiKey(client, model);
+    return { ...safeModel, configured: true };
+  } catch (error) {
+    return { ...safeModel, configured: false, configuration_error: error instanceof Error ? error.message : 'Model credentials are unavailable.' };
+  }
 }

@@ -6,7 +6,7 @@ import { parseCaptionPromptChain } from '@/lib/chain-contract';
 import { resolveImageInput,assertImageInputUnchanged,ImageSelectionError } from '@/lib/storage/saved-images';
 import { loadModelCatalog,loadModelApiKey } from '@/lib/model-catalog';
 import { runCaptionChain } from '@/lib/caption-chain-runner';
-import { withChainResponseHistory } from '@/lib/chain-responses';
+import { withChainResponseHistory,type ResponseObserver } from '@/lib/chain-responses';
 import { uploadUniqueImage } from '@/lib/storage/image-deduplication';
 import { signCaptionMediaItem } from '@/lib/caption-media';
 import { getCaptionImageDescription, saveCaptionImageDescription } from '@/lib/caption-image-descriptions';
@@ -33,10 +33,17 @@ async function POSTHandler(request:Request) {
     const catalog={models:await loadModelCatalog(client)};
     const active=chain.steps.filter(step=>step.enabled!==false);
     const responses:Output[]=[];
-    const result=await withChainResponseHistory(client,catalog,chain,'prompt_studio',capture=>runCaptionChain(catalog,chain,'all',
-      cachedImageDescription?undefined:{mimeType:mime,base64:Buffer.from(bytes).toString('base64')},model=>loadModelApiKey(client,model),()=>{},undefined,
-      (index,text,duration)=>{capture(index,text,duration);responses.push({position:index,title:active[index].title,model:active[index].model,text,media:[],duration_ms:duration});},
-      cachedImageDescription ?? undefined,input.trim()||undefined));
+    const result=await withChainResponseHistory(client,catalog,chain,'prompt_studio',async (capture,readCostAttempts)=>{
+      const recordResponse:ResponseObserver=(index,text,duration)=>{
+        capture(index,text,duration);
+        responses.push({position:index,title:active[index].title,model:active[index].model,text,media:[],duration_ms:duration});
+      };
+      recordResponse.startCostAttempt=capture.startCostAttempt;
+      recordResponse.reuseImageDescription=capture.reuseImageDescription;
+      const generated=await runCaptionChain(catalog,chain,'all',cachedImageDescription?undefined:{mimeType:mime,base64:Buffer.from(bytes).toString('base64')},
+        model=>loadModelApiKey(client,model),()=>{},undefined,recordResponse,cachedImageDescription ?? undefined,input.trim()||undefined);
+      return {...generated,costAttempts:readCostAttempts()};
+    });
     observeTelemetryModel(result.model);
     await assertImageInputUnchanged(client,photo);
     const reusePath=photo.path&&(cachedImageDescription||photo.path.split('/')[0].toLowerCase()===user.id.toLowerCase());
@@ -52,14 +59,14 @@ async function POSTHandler(request:Request) {
     const draft=await client.rpc('save_caption_draft',{p_image_path:image.path,p_prompt:prompt,p_model:result.model,p_style:'mixed',p_captions:result.captions});
     if(draft.error||!draft.data)throw new HttpError(draft.error?.code==='P0001'?429:502,'Could not save the caption options. Please try again.');
     const association=await client.rpc('link_prompt_chain_caption_media',{p_chain_id:chain.id,p_chain_name:chain.name,p_chain_revision:chain.revision,p_draft_id:draft.data});
-    if(association.error)throw new HttpError(502,'Captions were saved, but their chain link could not be saved. Find them in All generated media.');
+    if(association.error)throw new HttpError(502,'Captions were saved, but their chain link could not be saved.');
     const {data:record,error:readError}=await client.from('caption_drafts').select('id,image_path,prompt,model,style,captions,published_generation_id,selected_index,created_at,edit_revision').eq('id',draft.data).single();
     if(readError||!record)throw new HttpError(502,'Captions were saved, but could not be loaded. Refresh the media library.');
     const item=await signCaptionMediaItem('drafts',record,async path=>{
       const signed=await client.storage.from('caption-images').createSignedUrl(path,3600);
       if(signed.error||!signed.data?.signedUrl)throw new Error('Image unavailable');return signed.data.signedUrl;
     });
-    return json({result:{chain:{id:chain.id,name:chain.name,revision:chain.revision},draft:item,responses}});
+    return json({result:{chain:{id:chain.id,name:chain.name,revision:chain.revision},draft:item,responses,costAttempts:result.costAttempts}});
   }catch(error){observeTelemetryError(error);if(error instanceof ChainFailure)return json({error:error.message,failed_step:error.context},error.httpStatus);return errorResponse(error instanceof ImageSelectionError?new HttpError(error.status,error.message):error);}
 }
 

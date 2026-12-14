@@ -1,0 +1,65 @@
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  margin: 0;
+}
+
+.metric dt {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.metric dd {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  margin: 2px 0 0;
+}
+
+.metric small {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 400;
+  margin-left: 5px;
+}
+
+.runCost {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.runCost h4 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+
+.runCost p,
+.stepCost p {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+  margin: 7px 0 0;
+}
+
+.stepCost {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 13px 0 0 34px;
+  padding: 10px 12px;
+}
+
+.stepCost p:first-child {
+  margin: 0;
+}
+
+@media (max-width: 500px) {
+  .runCost { padding: 14px 19px; }
+  .metrics { gap: 9px 14px; }
+}

@@ -13,8 +13,6 @@ type Props = {
   models: CatalogModel[];
   chainId: string | null;
   disabledReason?: string;
-  progressLabel?: string;
-  allowSaveOnly?: boolean;
   busy: boolean;
   stepIndex: number;
   onGenerate: (form: FormData) => void | Promise<void>;
@@ -22,7 +20,7 @@ type Props = {
 type Selection = { file: File; preview: string };
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 
-export default function GenerationForm({ steps, models, chainId, disabledReason, progressLabel, allowSaveOnly, busy, stepIndex, onGenerate }: Props) {
+export default function GenerationForm({ steps, models, chainId, disabledReason, busy, stepIndex, onGenerate }: Props) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
@@ -73,7 +71,7 @@ export default function GenerationForm({ steps, models, chainId, disabledReason,
     if (locked || submitting.current || reason || !chainId) return;
     const form = new FormData(event.currentTarget);
     const submitter=(event.nativeEvent as SubmitEvent).submitter;
-    if(allowSaveOnly&&submitter instanceof HTMLButtonElement&&submitter.name==='save_only')form.set('save_only','true');
+    if (submitter instanceof HTMLButtonElement && submitter.name === 'save_only') form.set('save_only', 'true');
     const text = form.get('input_text');
     if (typeof text !== 'string' || text.length > 10000) {
       setSubmitError('Keep the starting text within 10,000 characters.');
@@ -117,8 +115,8 @@ export default function GenerationForm({ steps, models, chainId, disabledReason,
     <p className="generation-field-help" id={`${id}-image-help`}>{needsImage ? 'The enabled steps that request the original image will receive this file.' : 'No enabled step uses a source image. Leave this empty, or edit the chain to enable image input.'}</p>
     {fileError && <p className="error generation-form-error" role="alert">{fileError}</p>}
     {submitError && <p className="error generation-form-error" role="alert">{submitError}</p>}
-    <button className="primary full generation-submit" type="submit" disabled={locked || !!reason} aria-describedby={`${id}-status`}>{locked ? <><span className="spinner" />{progressLabel ?? 'Generating'}{!progressLabel && busy && active.length ? ` step ${Math.min(Math.max(stepIndex, 0) + 1, active.length)} of ${active.length}` : ''}…</> : <>Generate media <span aria-hidden="true">▶</span></>}</button>
+    <button className="primary full generation-submit" type="submit" disabled={locked || !!reason} aria-describedby={`${id}-status`}>{locked ? <><span className="spinner" />{busy && active.length ? `Running step ${Math.min(Math.max(stepIndex, 0) + 1, active.length)} of ${active.length}` : 'Starting run'}…</> : <>Run chain <span aria-hidden="true">▶</span></>}</button>
     <p className={`generation-form-status${reason && !locked ? ' generation-form-blocked' : ''}`} id={`${id}-status`} role="status">{locked ? 'Each completed response will appear in the results.' : reason || 'Ready to generate. Each step passes its result to the next.'}</p>
-    {allowSaveOnly&&<button className="secondary full" type="submit" name="save_only" value="true" disabled={locked||!!reason}>Save run without starting</button>}
+    <button className="secondary full" type="submit" name="save_only" value="true" disabled={locked || !!reason}>Save run without starting</button>
   </form>;
 }

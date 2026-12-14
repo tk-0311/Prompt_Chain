@@ -15,14 +15,25 @@ test('production service routes verify app signatures, user sessions, surface ac
   const alternativeId = crypto.randomUUID(); const alternativeStepId = crypto.randomUUID();
   const textChainId = crypto.randomUUID(); const imageChainId = crypto.randomUUID();
   let runMutationError:string|null=null;
+  let runCostColumnAvailable = false, legacyRunReads = 0;
   let nativeRunInserts = 0; let appResponseReads = 0;
+  let metricsReads = 0;
+  let failMetricsPage = false;
   let publicationError: string | null = null; let publicationCalls = 0;
   let draftWrites = 0; let draftMutationError: string | null = null;
   const deletedDrafts = new Set<string>(); const savedPhotoId = crypto.randomUUID();
   let savedMediaReads = 0; let savedImageSigns = 0; let missingSavedImages = false;
   const nativeRuns = new Map<string, Record<string, unknown>>();
   const appResponseSummary = { id: crypto.randomUUID(), surface: 'admin_panel', status: 'completed', step_count: 1, duration_ms: 42, failure_phase: null, created_at: '2026-11-04T12:00:00Z' };
-  const appResponse = { ...appResponseSummary, steps: [{ index: 1, position: 1, title: 'Captions', model: 'gemini-3.6-flash', modelName: 'Gemini', provider: 'gemini', includeImage: true, status: 'completed', response: 'Visible fixture caption response.', durationMs: 42 }] };
+  const cost = { inputTokens: 1000, cachedInputTokens: 0, outputTokens: 100, reasoningTokens: 50, estimatedCostUsd: 0.001125 };
+  const appResponse = { ...appResponseSummary, steps: [{ index: 1, position: 1, title: 'Captions', model: 'gemini-3.6-flash', modelName: 'Gemini', provider: 'gemini', includeImage: true, status: 'completed', response: 'Visible fixture caption response.', durationMs: 42, costAttempts: [cost] }] };
+  const recent = new Date(Date.now() - 86_400_000).toISOString().replace('Z', '123+00:00');
+  const metricRuns = [
+    { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', surface: 'admin_panel', created_at: recent, status: 'completed', duration_ms: 40, step_count: 1, status_0: 'completed', cost_0: [cost] },
+    { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', surface: 'humor_project', created_at: recent, status: 'completed', duration_ms: 42, step_count: 1, status_0: 'completed', cost_0: [cost] },
+    { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', surface: 'humor_project', created_at: recent, status: 'failed', duration_ms: 58, step_count: 1, status_0: 'failed', cost_0: null },
+    { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', surface: 'humor_project', created_at: new Date(Date.now() - 90 * 86_400_000).toISOString(), status: 'completed', duration_ms: 200, step_count: 1, status_0: 'completed', cost_0: null },
+  ];
   const publishedMedia = Array.from({ length: 25 }, (_, index) => ({
     id: crypto.randomUUID(), prompt: 'Caption chain: Describe → Captions', caption: `Published fixture caption ${index + 1}.`,
     style: 'dry', model: 'gemini-3.6-flash', created_at: new Date(Date.UTC(2026, 10, 5, 10, 0, 60 - index)).toISOString(),
@@ -81,15 +92,44 @@ test('production service routes verify app signatures, user sessions, surface ac
         assert.equal(body.created_by, userId);
         nativeRuns.set(body.id, { ...body, display_name:null,notes:'',edit_revision:1,status: 'queued', next_step: 0, error: null, created_at: new Date().toISOString(), prompt_chain_run_steps: [] });
         data = null;
+      } else if (!runCostColumnAvailable && url.searchParams.get('select')?.includes('cost_attempt')) {
+        response.statusCode = 400; data = { code: '42703', message: 'column prompt_chain_run_steps.cost_attempt does not exist' };
       } else {
+        if (!runCostColumnAvailable) legacyRunReads++;
         const id = url.searchParams.get('id');
-        data = id ? nativeRuns.get(id.slice(3)) ?? null : [...nativeRuns.values()];
+        const rows = id ? [nativeRuns.get(id.slice(3))].filter(Boolean) : [...nativeRuns.values()];
+        data = request.headers.accept?.includes('vnd.pgrst.object') ? rows[0] ?? null : rows;
       }
     }
     else if (url.pathname === '/rest/v1/ai_caption_chain_runs') {
       appResponseReads++;
+      const columns = url.searchParams.get('select')?.split(',') ?? [];
       const id = url.searchParams.get('id');
-      if (id) {
+      if (columns.includes('cost_0:steps->0->costAttempts')) {
+        metricsReads++;
+        assert.equal(request.method, 'GET');
+        assert.ok(!columns.includes('steps') && !columns.includes('user_id'));
+        assert.ok(columns.includes('status_19:steps->19->>status'));
+        assert.equal(url.searchParams.get('order'), 'created_at.desc,id.desc');
+        const surface = url.searchParams.get('surface');
+        const dates = url.searchParams.getAll('created_at');
+        assert.ok(dates.some(filter => filter.startsWith('lte.')));
+        const from = dates.find(filter => filter.startsWith('gte.'))?.slice(4);
+        let rows = metricRuns.filter(run => (!surface || surface === `eq.${run.surface}`) && (!from || Date.parse(run.created_at) >= Date.parse(from)));
+        const cursor = url.searchParams.get('or');
+        if (cursor) {
+          const index = rows.findIndex(run => cursor === `(created_at.lt.${run.created_at},and(created_at.eq.${run.created_at},id.lt.${run.id}))`);
+          assert.ok(index >= 0, 'use the exact timestamp and ID as the pagination cursor');
+          rows = rows.slice(index + 1);
+          if (failMetricsPage) {
+            response.statusCode = 500;
+            response.setHeader('Content-Type', 'application/json');
+            response.end(JSON.stringify({ code: 'XX000', message: 'private database problem' }));
+            return;
+          }
+        }
+        data = rows.slice(0, 1); // Exercise a Data API row cap below the requested page size.
+      } else if (id) {
         assert.equal(url.searchParams.get('select')?.split(',').includes('steps'), true);
         data = id === `eq.${appResponse.id}` ? appResponse : null;
       } else {
@@ -234,6 +274,11 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.doesNotMatch(JSON.stringify(startedRun), /fixture-provider-key|encrypted_api_key/);
 
     const runPath=`/api/runs/${startedRun.run.id}`;
+    const legacyList = await fetch(base + '/api/runs', { headers: { Cookie: cookie } });
+    assert.equal(legacyList.status, 200);
+    assert.equal((await legacyList.json()).runs[0].id, startedRun.run.id);
+    assert.equal(legacyRunReads, 2, 'run creation and listing both read without costs on older databases');
+    runCostColumnAvailable = true;
     const editRun={revision:1,name:'My saved run',input:'New input',notes:'Saved notes'};
     const mutateRun=(method:string,value:unknown,signedIn=true,origin=base)=>fetch(base+runPath,{method,headers:{Origin:origin,'Content-Type':'application/json',...(signedIn?{Cookie:cookie}:{})},body:JSON.stringify(value)});
     assert.equal((await mutateRun('PUT',editRun,false)).status,401);
@@ -243,6 +288,14 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.equal((await mutateRun('DELETE',{revision:'1'})).status,400);
     const changed=await mutateRun('PUT',editRun);assert.equal(changed.status,200);assert.equal((await changed.json()).run.display_name,'My saved run');
     assert.equal((await mutateRun('PUT',editRun)).status,409);
+    const costAttempt = { id: crypto.randomUUID(), position: 0, cost };
+    Object.assign(nativeRuns.get(startedRun.run.id)!, {
+      next_step: 1, status: 'completed',
+      prompt_chain_run_steps: [{ position: 0, title: 'Captions', model: 'gemini-3.6-flash', text: 'Fixture response', media: [], duration_ms: 42, cost_attempt: costAttempt }],
+    });
+    const savedRun = await fetch(base + runPath, { headers: { Cookie: cookie } });
+    assert.equal(savedRun.status, 200);
+    assert.deepEqual((await savedRun.json()).run.prompt_chain_run_steps[0].cost_attempt, costAttempt);
     runMutationError='55P03';assert.equal((await mutateRun('DELETE',{revision:2})).status,409);runMutationError=null;
     assert.equal((await mutateRun('DELETE',{revision:2})).status,200);
     assert.equal((await fetch(base+runPath,{headers:{Cookie:cookie}})).status,404);
@@ -267,7 +320,7 @@ test('production service routes verify app signatures, user sessions, surface ac
     assert.equal((await fetch(base+'/api/saved-images')).status,401);
     studioAccess=false;assert.equal((await fetch(base+'/api/saved-images',{headers:{Cookie:cookie}})).status,403);studioAccess=true;
     const responseDetailPath = `/api/responses/${appResponse.id}`;
-    for (const responsePath of ['/api/responses', responseDetailPath]) {
+    for (const responsePath of ['/api/responses', responseDetailPath, '/api/responses/metrics']) {
       assert.equal((await fetch(base + responsePath)).status, 401);
       studioAccess = false; assert.equal((await fetch(base + responsePath, { headers: { Cookie: cookie } })).status, 403); studioAccess = true;
     }
@@ -275,11 +328,34 @@ test('production service routes verify app signatures, user sessions, surface ac
     const responseList = await fetch(base + '/api/responses?offset=0&surface=admin_panel', { headers: { Cookie: cookie } });
     assert.equal(responseList.status, 200); assert.match(responseList.headers.get('cache-control')!, /private, no-store/);
     const summaries = await responseList.json(); assert.deepEqual(summaries, { runs: [appResponseSummary], hasMore: false });
-    assert.doesNotMatch(JSON.stringify(summaries), /Visible fixture caption response|"steps"/);
+    assert.doesNotMatch(JSON.stringify(summaries), /Visible fixture caption response|"steps"|costAttempts/);
     const responseDetail = await fetch(base + responseDetailPath, { headers: { Cookie: cookie } });
     assert.equal(responseDetail.status, 200); assert.match(responseDetail.headers.get('cache-control')!, /private, no-store/);
     assert.deepEqual((await responseDetail.json()).run.steps, appResponse.steps);
     assert.equal((await fetch(base + `/api/responses/${crypto.randomUUID()}`, { headers: { Cookie: cookie } })).status, 404);
+    const metricsPath = base + '/api/responses/metrics';
+    const metricsOptions = { headers: { Cookie: cookie } };
+    assert.equal((await fetch(metricsPath + '?range=unknown', metricsOptions)).status, 400);
+    assert.equal(metricsReads, 0, 'reject invalid ranges before reading history');
+    const metricsResponse = await fetch(metricsPath + '?surface=humor_project&range=7d', metricsOptions);
+    assert.equal(metricsResponse.status, 200);
+    assert.match(metricsResponse.headers.get('cache-control')!, /private, no-store/);
+    const { metrics } = await metricsResponse.json();
+    assert.equal(metricsReads, 3, 'include every page of the range');
+    assert.equal(metrics.total.runCount, 2);
+    assert.equal(metrics.total.completedCount, 1);
+    assert.equal(metrics.total.durationMs, 100);
+    assert.deepEqual(metrics.total.totalTokens, { value: 1100, completeRuns: 1 });
+    assert.deepEqual(metrics.total.estimatedUsd, { value: cost.estimatedCostUsd, completeRuns: 1 });
+    assert.equal(metrics.bySurface.admin_panel.runCount, 0);
+    const allTime = await fetch(metricsPath + '?range=all', metricsOptions);
+    assert.equal(allTime.status, 200);
+    assert.equal((await allTime.json()).metrics.total.durationMs, 340);
+    failMetricsPage = true;
+    const interruptedMetrics = await fetch(metricsPath + '?range=7d', metricsOptions);
+    failMetricsPage = false;
+    assert.equal(interruptedMetrics.status, 503);
+    assert.doesNotMatch(JSON.stringify(await interruptedMetrics.json()), /private database problem|durationMs/);
 
     // Saved source photos/captions are separate from text-only response snapshots.
     assert.equal((await fetch(base + '/api/media')).status, 401);

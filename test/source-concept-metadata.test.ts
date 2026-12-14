@@ -99,6 +99,34 @@ test('saved chain execution reads the canonical active catalog before AI and per
   assert.ok('caption_options' in result.options[0] && typeof result.options[0].caption_options[0] === 'object');
 });
 
+test('compatibility-first still validates three caption metadata alternatives at both image selection stages', async () => {
+  const candidate = concepts().options[1];
+  for (const invalidShortlist of [false, true]) {
+    const f = fixture();
+    let calls = 0;
+    const execution = generateSourceConcepts(f.client, sourceConceptRequest({ ...body, image_selection: 'compatibility_first' }), {
+      ...dependencies, request: async (_model, _key, stage) => {
+        if (++calls === 1) { assert.equal(stage.final, false); return '{"brief":"Saved source facts"}'; }
+        assert.equal(stage.final, true);
+        const schema = stage.responseSchema as ReturnType<typeof sourceConceptMetadataSchema>;
+        assert.equal(schema.properties.options.minItems, 0);
+        assert.deepEqual(schema.properties.options.items.properties.caption_options.items.properties.style.enum, ['dry', 'wholesome', 'absurd']);
+        assert.deepEqual(schema.properties.options.items.properties.caption_options.items.properties.keyword_ids.items.enum, keywords.map(keyword => keyword.id));
+        assert.deepEqual(schema.properties.options.items.properties.template_id.enum, calls === 2 ? templates.map(template => template.id) : [candidate.template_id]);
+        const option = invalidShortlist ? { ...candidate, caption_options: candidate.caption_options.slice(0, 2) } : candidate;
+        return JSON.stringify({ recommended_template_id: candidate.template_id, options: [option] });
+      },
+    });
+    if (invalidShortlist) {
+      await assert.rejects(execution, error => error instanceof ChainFailure && error.context.stepIndex === 2);
+      assert.equal(calls, 2);
+    } else {
+      assert.deepEqual((await execution).options, [candidate]);
+      assert.equal(calls, 3);
+    }
+  }
+});
+
 test('the same saved chain classifies existing human captions without generating replacement copy', async () => {
   const existing = [{ template_id: templates[0].id, caption: 'These are more than seven human words and must stay exactly unchanged.' }];
   const fixed = { recommended_template_id: templates[0].id, options: [{ template_id: templates[0].id, reasoning: 'The first saved image.', caption_options: [{ caption: existing[0].caption, style: 'dry', keyword_ids: [keywords[0].id] }] }] };

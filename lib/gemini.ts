@@ -5,7 +5,7 @@ export function imageMime(bytes: Uint8Array): string | null {
   if(bytes.length >= 12 && String.fromCharCode(...bytes.slice(0,4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8,12)) === 'WEBP') return 'image/webp';
   return null;
 }
-export async function generate(model: string, key: string, prompt: string, images: ImageData[], outputType: 'text'|'image', transport: typeof fetch = fetch) {
+export async function generate(model: string, key: string, prompt: string, images: ImageData[], outputType: 'text'|'image', transport: typeof fetch = fetch, onUsage?: (body: unknown) => void) {
   if(!key) throw new Error('Gemini is not configured on the server.');
   let response: Response;
   try {
@@ -21,6 +21,7 @@ export async function generate(model: string, key: string, prompt: string, image
   const raw = await response.text();
   if(raw.length > 24*1024*1024) throw new Error('The model response was too large.');
   const body = JSON.parse(raw);
+  onUsage?.(body);
   const candidate = body.candidates?.[0];
   if(!candidate || candidate.finishReason !== 'STOP') throw new Error('The model returned a blocked or incomplete response. Adjust the prompt and start a new run.');
   const parts = candidate.content?.parts as {text?:string;thought?:boolean;inlineData?:{mimeType:string;data:string}}[] | undefined;

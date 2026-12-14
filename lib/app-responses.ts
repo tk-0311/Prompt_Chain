@@ -1,7 +1,12 @@
 import { uuidPattern } from './domain';
 import type { ChainResponseStep } from './chain-responses';
 
-export type AppResponseSurface = 'admin_panel' | 'humor_project' | 'prompt_studio';
+export const appResponseSurfaceNames = {
+  admin_panel: 'HP Admin Panel',
+  humor_project: 'HumorProject Personal',
+  prompt_studio: 'Prompt Studio',
+} as const;
+export type AppResponseSurface = keyof typeof appResponseSurfaceNames;
 export type AppResponseSummary = {
   id: string;
   surface: AppResponseSurface;
@@ -15,6 +20,10 @@ export type AppResponseRun = AppResponseSummary & { steps: ChainResponseStep[] }
 export const APP_RESPONSE_PAGE_SIZE = 10;
 export const appResponseSummarySelect = 'id,surface,status,step_count,duration_ms,failure_phase,created_at';
 
+export function isAppResponseSurface(value: string): value is AppResponseSurface {
+  return Object.hasOwn(appResponseSurfaceNames, value);
+}
+
 export function parseAppResponseQuery(params: URLSearchParams): { offset: number; surface?: AppResponseSurface } {
   for (const field of params.keys()) {
     if (!['offset', 'surface', 'chain'].includes(field) || params.getAll(field).length !== 1) {
@@ -27,7 +36,7 @@ export function parseAppResponseQuery(params: URLSearchParams): { offset: number
     throw new Error('Invalid response history page.');
   }
   const surface = params.get('surface');
-  if (surface !== null && surface !== 'admin_panel' && surface !== 'humor_project' && surface !== 'prompt_studio') {
+  if (surface !== null && !isAppResponseSurface(surface)) {
     throw new Error('Choose a valid application filter, or omit it.');
   }
   if (params.has('chain')) {

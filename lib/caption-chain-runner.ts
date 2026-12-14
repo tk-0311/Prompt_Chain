@@ -46,7 +46,10 @@ export async function runCaptionChain(
   let previous = cachedDescription ?? '';
   const outputs: string[] = cachedDescription ? [cachedDescription] : [];
   let imageDescription = cachedDescription ?? null;
-  if (skipFirstStep) onResponse?.(0, cachedDescription!, 0);
+  if (skipFirstStep) {
+    onResponse?.(0, cachedDescription!, 0);
+    onResponse?.reuseImageDescription?.(0);
+  }
 
   if (!cachedDescription && chain.steps.length === 1) {
     const model = models[0];
@@ -54,7 +57,7 @@ export async function runCaptionChain(
     const prompt = IMAGE_DESCRIPTION_PROMPT;
     onAttempt(model.model_id);
     try {
-      imageDescription = await request(model, keys.get(model.id)!, { timeoutMs: deadline - Date.now(), prompt, image, final: false });
+      imageDescription = await request(model, keys.get(model.id)!, { timeoutMs: deadline - Date.now(), prompt, image, final: false, onCost: onResponse?.startCostAttempt?.(0) });
       onAttempt(model.model_id, 200);
       if (!imageDescription.trim() || imageDescription.length > 10000) throw new Error('The image description was too long or empty.');
     } catch (error) {
@@ -79,7 +82,10 @@ export async function runCaptionChain(
       final: index === chain.steps.length - 1, allStyles: style === 'all' };
     onAttempt(model.model_id);
     lastStartedAt = Date.now();
-    try { previous = await request(model, keys.get(model.id)!, stage); onAttempt(model.model_id, 200); }
+    try {
+      previous = await request(model, keys.get(model.id)!, { ...stage, onCost: onResponse?.startCostAttempt?.(index) });
+      onAttempt(model.model_id, 200);
+    }
     catch (error) {
       const status = error instanceof ProviderError ? error.status : undefined;
       onAttempt(model.model_id, status);

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
-import { withChainResponseHistory } from '../lib/chain-responses';
+import { withChainResponseHistory, type ChainResponseStep } from '../lib/chain-responses';
 import { runCaptionChain } from '../lib/caption-chain-runner';
-import { ProviderError } from '../lib/caption-provider';
+import { ProviderError, requestCaptionStage } from '../lib/caption-provider';
 import type { ModelCatalog } from '../lib/models';
 import type { CaptionPromptChain } from '../lib/prompt-chain';
 
@@ -16,13 +16,18 @@ const chain: CaptionPromptChain = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 
 ] };
 const image = { mimeType: 'image/png', base64: 'private-image-bytes' };
 const final = '{"captions":["First","Second","Third"]}';
-type Snapshot = { p_surface: string; p_status: string; p_failure_phase: string | null; p_steps: { index: number; position: number; title: string; model: string; response: string | null; status: string }[] };
-function fixture(fail = false) {
+type Snapshot = { p_surface: string; p_status: string; p_failure_phase: string | null; p_steps: ChainResponseStep[] };
+function fixture(mode?: 'unavailable' | 'legacy') {
   const records: Snapshot[] = [];
   const client = createClient('https://project.supabase.co', 'test-key', { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: async (input, init) => {
     assert.equal(new URL(String(input)).pathname, '/rest/v1/rpc/record_caption_chain_run');
-    records.push(JSON.parse(String(init?.body)));
-    return fail ? Response.json({ code: 'XX000', message: 'Unavailable' }, { status: 500 }) : Response.json(null);
+    const record: Snapshot = JSON.parse(String(init?.body));
+    records.push(record);
+    if (mode === 'unavailable') return Response.json({ code: 'XX000', message: 'Unavailable' }, { status: 500 });
+    if (mode === 'legacy' && record.p_steps.some(step => Object.hasOwn(step, 'costAttempts'))) {
+      return Response.json({ code: '22023', message: 'Invalid chain step response' }, { status: 400 });
+    }
+    return Response.json(null);
   } } });
   return { client, records };
 }
@@ -75,7 +80,7 @@ test('invalid model output remains inspectable and unexecuted links remain expli
 });
 
 test('history storage failures never replace a successful generation or the original generation failure', async () => {
-  const { client } = fixture(true);
+  const { client } = fixture('unavailable');
   const expected = { captions: ['First', 'Second', 'Third'], model: 'gemini-3.6-flash' };
   assert.equal(await withChainResponseHistory(client, catalog, chain, 'admin_panel', async () => expected), expected);
   const original = new Error('Original failure');
@@ -90,4 +95,66 @@ test('credential failures record no model text and mark the failing link', async
   assert.equal(records[0].p_steps[0].status, 'failed');
   assert.ok(records[0].p_steps.every(step => step.response === null));
   assert.doesNotMatch(JSON.stringify(records), /private-key-error/);
+});
+
+const providerUsage = { promptTokenCount: 400, cachedContentTokenCount: 100, candidatesTokenCount: 30, thoughtsTokenCount: 20, totalTokenCount: 450 };
+const requestWithUsage: typeof requestCaptionStage = (model, key, stage) => requestCaptionStage(model, key, stage,
+  async () => Response.json({
+    usageMetadata: providerUsage,
+    candidates: [{ finishReason: stage.final ? 'MAX_TOKENS' : 'STOP', content: { parts: [{ text: 'Visible image description.' }] } }],
+  }));
+
+test('records both provider attempts for a one-step chain even when final output validation fails', async () => {
+  const { client, records } = fixture();
+  const singleStep = { ...chain, steps: chain.steps.slice(0, 1) };
+  await assert.rejects(withChainResponseHistory(client, catalog, singleStep, 'humor_project', capture =>
+    runCaptionChain(catalog, singleStep, 'dry', image, async () => 'key', () => {}, requestWithUsage, capture)), /could not finish/);
+  const attempts = records[0].p_steps[0].costAttempts;
+  assert.equal(records[0].p_failure_phase, 'output_validation');
+  assert.equal(records[0].p_steps[0].status, 'failed');
+  assert.equal(attempts?.length, 2);
+  for (const attempt of attempts ?? []) {
+    assert.equal(attempt?.inputTokens, 400);
+    assert.equal(attempt.cachedInputTokens, 100);
+    assert.equal(attempt.outputTokens, 50);
+    assert.equal(attempt.reasoningTokens, 20);
+    assert.ok(attempt.estimatedCostUsd && attempt.estimatedCostUsd > 0);
+  }
+});
+
+test('records a reused image description without assigning provider costs to it', async () => {
+  const { client, records } = fixture();
+  const result = await withChainResponseHistory(client, catalog, chain, 'humor_project', capture =>
+    runCaptionChain(catalog, chain, 'dry', undefined, async () => 'key', () => {}, async (_model, _key, stage) => {
+      assert.ok(stage.final);
+      return final;
+    }, capture, 'Saved image description'));
+  assert.equal(result.imageDescription, 'Saved image description');
+  assert.deepEqual(records[0].p_steps.map(step => step.costAttempts), [[], [null]]);
+});
+
+test('Studio caption results can immediately display the same costs saved in their history', async () => {
+  const { client, records } = fixture();
+  const result = await withChainResponseHistory(client, catalog, chain, 'prompt_studio', async (capture, readCostAttempts) => {
+    const caption = await runCaptionChain(catalog, chain, 'dry', undefined, async () => 'key', () => {}, (model, key, stage) =>
+      requestCaptionStage(model, key, stage, async () => Response.json({
+        usageMetadata: providerUsage,
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: final }] } }],
+      })), capture, 'Saved image description');
+    return { ...caption, costAttempts: readCostAttempts() };
+  });
+  assert.deepEqual(result.costAttempts, records[0].p_steps.map(step => step.costAttempts));
+  assert.deepEqual(result.costAttempts[0], []);
+  assert.ok(result.costAttempts[1][0]?.estimatedCostUsd);
+});
+
+test('falls back to saving existing responses on the legacy RPC', async () => {
+  const { client, records } = fixture('legacy');
+  const result = await withChainResponseHistory(client, catalog, chain, 'humor_project', capture =>
+    runCaptionChain(catalog, chain, 'dry', image, async () => 'key', () => {}, async (_model, _key, stage) => stage.final ? final : 'Description', capture));
+  assert.deepEqual(result.captions, ['First', 'Second', 'Third']);
+  assert.equal(records.length, 2);
+  assert.deepEqual(records[0].p_steps.map(step => step.costAttempts), [[null], [null]]);
+  assert.ok(records[1].p_steps.every(step => !Object.hasOwn(step, 'costAttempts')));
+  assert.deepEqual(records[1].p_steps.map(step => step.response), ['Description', final]);
 });

@@ -3,7 +3,7 @@ import { requireSuperadmin, json, errorResponse, checkOrigin, HttpError } from '
 import { uuidPattern, type Step, type Run } from '@/lib/domain';
 import { loadModelCatalog, loadModelApiKey } from '@/lib/model-catalog';
 import { prepareSteps, resolveStepModel } from '@/lib/models';
-import { runSelect, signRun, loadRun } from '@/lib/runs';
+import { queryRuns, signRun, loadRun } from '@/lib/runs';
 import { resolveImageInput,ImageSelectionError } from '@/lib/storage/saved-images';
 import { uploadUniqueImage } from '@/lib/storage/image-deduplication';
 import { runInputProblem } from '@/lib/run-input';
@@ -12,9 +12,12 @@ async function GETHandler(request:Request) {
   try {
     const {client} = await requireSuperadmin(); const params = new URL(request.url).searchParams; const chain = params.get('chain');
     const offset = Number(params.get('offset') ?? 0); if(!Number.isInteger(offset) || offset < 0 || offset > 100000) throw new HttpError(400,'Invalid page.');
-    let query = client.from('prompt_chain_runs').select(runSelect).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+10);
-    if(chain) { if(!uuidPattern.test(chain)) throw new HttpError(400,'Invalid chain.'); query = query.eq('chain_id',chain); }
-    const {data,error} = await query; if(error) throw new HttpError(502,'Could not load generated media.');
+    if(chain && !uuidPattern.test(chain)) throw new HttpError(400,'Invalid chain.');
+    const {data,error} = await queryRuns(select => {
+      const query = client.from('prompt_chain_runs').select(select).order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+10);
+      return chain ? query.eq('chain_id',chain) : query;
+    });
+    if(error) throw new HttpError(502,'Could not load generated media.');
     return json({runs:await Promise.all(data.slice(0,10).map(run=>signRun(client,run as unknown as Run))),hasMore:data.length>10});
   } catch(error) { return errorResponse(error instanceof ImageSelectionError?new HttpError(error.status,error.message):error); }
 }

@@ -16,6 +16,7 @@ The server records one metric for each covered API request after an existing ide
 | `/api/media` | GET | `studio.media` | `request` |
 | `/api/models` | GET | `studio.models` | `request` |
 | `/api/responses/[id]` | GET | `studio.response` | `request` |
+| `/api/responses/metrics` | GET | `studio.responses.metrics` | `request` |
 | `/api/responses` | GET | `studio.responses` | `request` |
 | `/api/runs/[id]/advance` | POST | `studio.runs.advance` | `ai` |
 | `/api/runs/[id]` | GET, PUT, DELETE | `studio.run` | `request` |

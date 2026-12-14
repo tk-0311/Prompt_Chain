@@ -3,6 +3,7 @@ import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { allCaptionOptionsSchema } from './caption-choices';
 import { compatibleBaseUrl, type AiModel } from './models';
+import { providerStepCost, type StepCost } from './run-cost';
 
 export class ProviderError extends Error {
   constructor(message: string, public status?: number, public phase: 'provider_request' | 'provider_response' | 'output_validation' = status === undefined ? 'provider_request' : 'provider_response') { super(message); }
@@ -11,7 +12,7 @@ const captionsSchema = {
   type: 'object', properties: { captions: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 3 } },
   required: ['captions'], additionalProperties: false,
 };
-export type CaptionStage = { timeoutMs?: number; prompt: string; image?: { mimeType: string; base64: string }; final: boolean; allStyles?: boolean; responseSchema?: Record<string, unknown>; responseSchemaName?: string };
+export type CaptionStage = { timeoutMs?: number; prompt: string; image?: { mimeType: string; base64: string }; final: boolean; allStyles?: boolean; responseSchema?: Record<string, unknown>; responseSchemaName?: string; onCost?: (cost: StepCost | null) => void };
 type ProviderRequest = { timeoutMs?: number; url: string; headers: Record<string, string>; body: Record<string, unknown> };
 
 function compactGeminiSourceSchema(value: unknown): unknown {
@@ -128,6 +129,7 @@ async function customRequest(config: ProviderRequest): Promise<{ status: number;
 
 export async function requestCaptionStage(model: AiModel, key: string, stage: CaptionStage, transport: typeof fetch = fetch): Promise<string> {
   const config = { ...buildProviderRequest(model, key, stage), timeoutMs: Math.max(1, Math.min(25000, stage.timeoutMs ?? 25000)) };
+  const requestedAt = new Date();
   let status: number; let body: unknown;
   try {
     if (model.provider === 'openai_compatible') ({ status, body } = await customRequest(config));
@@ -148,5 +150,6 @@ export async function requestCaptionStage(model: AiModel, key: string, stage: Ca
       : 'The provider rejected this request. Check the model ID, API access, image support, and structured-output support.';
     throw new ProviderError(message, status);
   }
+  stage.onCost?.(providerStepCost(model, body, 'text', requestedAt));
   return parseProviderText(model.provider, body);
 }

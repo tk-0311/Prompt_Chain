@@ -1,3 +1,3 @@
 export default function ChainId({ id }: { id: string | null }) {
-  return <div className="chain-identity"><span>Chain ID</span>{id ? <code>{id}</code> : <span className="chain-identity-unsaved">Not saved yet</span>}</div>;
+  return <span className="chain-identity"><span>Chain ID</span>{id ? <code>{id}</code> : <span className="chain-identity-unsaved">Not saved yet</span>}</span>;
 }

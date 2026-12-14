@@ -13,6 +13,20 @@ Each atomic save changed only step 2 and step 3 prompt text in both chains and a
 
 The latest approved change reference is `news-events-seed-caption-prompts-2026-12-12`. Verified current prompt lengths, in step order, are News **1,569 / 7,617 / 9,058** and Events **2,696 / 8,204 / 9,678**. Read-only verification and the current snapshots agree on all six prompt hashes. Both canonical chains remain editable through Studio.
 
+## Humor Project captions — applied 2026-12-13
+
+The user approved saving the two step titles and prompt texts from the [review input](humor-project-captions.visual-grounding.proposed.json) to **Humor Project captions** in production Supabase project `apbmaxmpvkaltywewlsh`. Change `humor-project-captions-visual-grounding-2026-12-13` advanced the chain only assigned to `humor_project` from revision **1** to **2**. Revision **1** in the review input records the checked pre-save revision. Future edits start from the active Studio revision. [Verified revision 2](../humor-project-captions.json) · [Revision 1 history](../history/humor-project-captions.revision-1.json)
+
+The first step records a factual photo brief that can be reused from the image-description cache. The second step writes and edits from either a fresh brief or saved description. It asks for a visible detail, a separate premise for each option, and a clear turn. It distinguishes dry understatement, playful wholesome humor, and grounded absurdity. A synthetic example is “Umbrella converted to satellite dish. Still no campus Wi-Fi.” for a photo of a flipped umbrella.
+
+Read-only verification matched the saved titles **Observe the photo** and **Write and edit caption options** and prompt hashes `5a1514b261204b57e7323a20d0c36ef5` and `75e66036ee99c692ac0ff86a8a2c1d1a`. The check also confirmed both step IDs, Gemini vision and Groq text model bindings, step order, and image and text settings. Both chain parsers, all four mocked runner cases covering fresh and cached images in grouped and single-style modes, and all 34 targeted Studio tests passed. Personal receives three choices per style. Generated caption quality still needs a live sample review. [Production verification record](../../datastructure.md#humor-project-captions-revision-2)
+
+## Compatibility-first proposal
+
+[The pending prompt input](news-events.compatibility-first.proposed.json) targets the matching and final-review steps of News revision 4 and Events revision 3. The proposed prompts ask for at most three strong image matches, with a visible detail connected to a supported story detail for each match. They allow the final reviewer to drop weak choices and use a lower recent-use count only among similarly strong matches. Exact existing-caption classification and seed expansion retain their fixed-image rules.
+
+When the Admin caller opts in with `image_selection: "compatibility_first"`, Studio validates a structured shortlist before the final step and restricts accepted final images to those IDs. Supported fresh requests may supply a nonnegative per-template `recent_use_count`. A structured no-match result ends the run with HTTP 422 and a safe explanation rather than saving a new draft. Deploy Studio before Admin for the opt-in wire contract. The proposed seven-day reader is tracked in the [draft workflow notes](../../../HP_admin_panel/docs/source-concept-drafts.md#compatibility-first-image-selection).
+
 ## Source-concepts service contract
 
 The signed `/api/v1/source-concepts` API accepts optional `caption_options_per_image:1|3`, defaulting to one for existing callers. It passes the count inside `caption_layout`, separately from `required_lines:1`. Without `caption_metadata`, three-choice mode retains `caption_options:[string,string,string]` and one-choice mode retains `lines`. Alternatives are separate choices for one below-image caption field. A manual generic Studio run with no count in its starting JSON defaults these saved prompts to three choices.
